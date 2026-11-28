@@ -1,6 +1,6 @@
 # Developer guide
 
-A practical map of the codebase for people working in it. For the *why* (architecture, schema decisions, failure handling, open decisions) read [README.md](README.md) first. The original brief is in [docs/ASSIGNMENT.md](docs/ASSIGNMENT.md).
+A practical map of the codebase for people working in it. For the *why* (architecture, schema decisions, failure handling, open decisions) read [README.md](README.md) first. The original brief is in [docs/ASSIGNMENT.md](docs/ASSIGNMENT.md); the plan and what's left is in [docs/PLAN.md](docs/PLAN.md).
 
 ## Requirements
 

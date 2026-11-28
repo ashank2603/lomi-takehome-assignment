@@ -2,7 +2,7 @@
 
 PDFs go in, an LLM extracts the fields for each document type, and a reviewer approves or corrects every value against the exact passage it came from. When a revised PDF arrives, reviews whose evidence did not change carry over; everything else goes back to the reviewer with the previous value beside it.
 
-The assignment brief is in [docs/ASSIGNMENT.md](docs/ASSIGNMENT.md).
+The assignment brief is in [docs/ASSIGNMENT.md](docs/ASSIGNMENT.md). The plan, with the status of every item, is in [docs/PLAN.md](docs/PLAN.md); the developer guide is [readme-dev.md](readme-dev.md).
 
 ## Run it
 
