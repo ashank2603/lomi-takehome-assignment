@@ -1,0 +1,28 @@
+{
+  "name": "@lomi/extraction",
+  "version": "0.0.0",
+  "private": true,
+  "description": "PDF parsing and the LLM client. Domain decisions stay in @lomi/core.",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint src",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@lomi/core": "workspace:*"
+  },
+  "devDependencies": {
+    "@lomi/config": "workspace:*",
+    "eslint": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

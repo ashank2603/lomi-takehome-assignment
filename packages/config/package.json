@@ -1,0 +1,9 @@
+{
+  "name": "@lomi/config",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Shared TypeScript config",
+  "exports": {
+    "./tsconfig.base.json": "./tsconfig.base.json"
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "name": "@lomi/web",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Review UI.",
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint src",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@lomi/contracts": "workspace:*"
+  },
+  "devDependencies": {
+    "@lomi/config": "workspace:*",
+    "eslint": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}
