@@ -1,5 +1,6 @@
 import type {
   ApiErrorBody,
+  AuditListResponse,
   AttemptListResponse,
   DocumentDetail,
   DocumentListResponse,
@@ -20,7 +21,10 @@ export class ApiError extends Error {
 }
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`/api${path}`, init);
+  const response = await fetch(`/api${path}`, { credentials: "same-origin", ...init });
+  if (response.status === 401 && typeof window !== "undefined" && window.location.pathname !== "/sign-in") {
+    window.location.assign(`/sign-in?next=${encodeURIComponent(window.location.pathname)}`);
+  }
   const body: unknown = await response.json().catch(() => null);
   if (!response.ok) {
     const message = (body as ApiErrorBody | null)?.error?.message ?? `Request failed (${response.status})`;
@@ -39,6 +43,7 @@ export const api = {
   documents: () => call<DocumentListResponse>("/documents"),
   document: (id: string, version?: number) =>
     call<DocumentDetail>(version === undefined ? `/documents/${id}` : `/documents/${id}/versions/${version}`),
+  audit: (id: string) => call<AuditListResponse>(`/documents/${id}/audit`),
   attempts: (id: string, version: number) => call<AttemptListResponse>(`/documents/${id}/versions/${version}/attempts`),
   documentTypes: () => call<DocumentTypesResponse>("/document-types"),
   review: (valueId: string, review: ReviewRequest) => call<ReviewResponse>(`/values/${valueId}/review`, json(review)),

@@ -150,6 +150,8 @@ export async function extractVersion(deps: ExtractDeps, versionId: string): Prom
         ]),
       );
       const newText = normalize(parsedText);
+      const reviewerOf = new Map((base?.values ?? []).flatMap((value) => value.reviews.map((review) => [review.id, review.reviewerId] as const)));
+      let carried = 0;
 
       for (const field of validated) {
         const decision = decideCarryOver(previousByKey.get(field.fieldKey), field, newText);
@@ -173,10 +175,33 @@ export async function extractVersion(deps: ExtractDeps, versionId: string): Prom
               value: decision.carriedReview.value,
               note: decision.carriedReview.note,
               carriedFromReviewId: decision.carriedReview.carriedFromReviewId,
+              // Traceability: the decision is still the original reviewer's.
+              reviewerId: reviewerOf.get(decision.carriedReview.carriedFromReviewId) ?? null,
             },
           });
+          carried += 1;
         }
       }
+
+      await tx.auditEvent.create({
+        data: {
+          actorId: null,
+          actorLabel: "System (worker)",
+          action: "extraction.succeeded",
+          documentId: version.document_id,
+          versionId,
+          details: {
+            version: version.version_number,
+            attempt: version.attempt_count,
+            model: response.model,
+            fields: validated.length,
+            gaps: validated.filter((field) => field.value === null).length,
+            warnings: validated.filter((field) => field.warning !== null).length,
+            carriedOver: carried,
+            baseVersion: base?.versionNumber ?? null,
+          },
+        },
+      });
 
       await tx.extractionAttempt.update({
         where: { id: attemptId },
@@ -212,6 +237,18 @@ export async function extractVersion(deps: ExtractDeps, versionId: string): Prom
       WHERE id = CAST(${versionId} AS uuid) AND status = 'extracting' AND attempt_id = ${attemptId}
     `;
     await finishAttempt(prisma, attemptId, marked === 0 ? "fenced_out" : "failed", message, prompt, rawResponse);
+    if (marked > 0) {
+      await prisma.auditEvent.create({
+        data: {
+          actorId: null,
+          actorLabel: "System (worker)",
+          action: "extraction.failed",
+          documentId: version.document_id,
+          versionId,
+          details: { version: version.version_number, attempt: version.attempt_count, error: message },
+        },
+      });
+    }
     log("failed", { versionId, attemptId, error: message });
     return marked === 0 ? "fenced_out" : "failed";
   } finally {

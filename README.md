@@ -11,7 +11,7 @@ cp .env.example .env        # add GROQ_API_KEY (without it the worker falls back
 docker compose up --build
 ```
 
-Open **http://localhost:3000**. Compose starts Postgres, Redis, the API (which runs migrations and seeds version 1 of the three fixture documents), the worker and the web app. The seeded documents go `queued → extracting → extracted` within a few seconds.
+Open **http://localhost:3000** and sign in as `user1@lomilabs.ai` / `lomi@123` (see [CREDENTIALS.md](CREDENTIALS.md)). Compose starts Postgres, Redis, the API (which runs migrations and seeds version 1 of the three fixture documents), the worker and the web app. The seeded documents go `queued → extracting → extracted` within a few seconds.
 
 **What to click first**
 
@@ -19,7 +19,8 @@ Open **http://localhost:3000**. Compose starts Postgres, Redis, the API (which r
 2. Open the market report. `Median household income` is a gap with a reason: the document does not state it.
 3. Back on the list, click **Upload new version** on the invoice and choose `fixtures/documents/invoice-001.v2.pdf`.
 4. When v2 finishes extracting, exactly two values need review: **due date** and **total**. Each shows "Previously in v1" with the old value and its review. The other three are **carried over**, including the correction. The version selector still opens v1, read-only, with its reviews.
-5. Open **Debug: extraction attempts** at the bottom of a document to see each attempt's prompt, raw model response, outcome and timing.
+5. The **Activity** panel lists who uploaded, reviewed and retried, and what the worker did, newest first. Sign out, sign in as `user2`, and upload v2: carried-over values still say "approved by User One".
+6. Open **Debug: extraction attempts** at the bottom of a document to see each attempt's prompt, raw model response, outcome and timing.
 
 **Breaking it on purpose**
 
@@ -81,7 +82,9 @@ documents ──< document_versions ──< extracted_values ──< reviews
 | `document_versions` | `version_number` (unique per document), `status` (`queued`/`extracting`/`extracted`/`failed`), `pdf_path`, `parsed_text` (written once), `error_message`, `attempt_count`, `attempt_id` (lease/fencing token), `heartbeat_at`. |
 | `extraction_attempts` | One row per claim: attempt number, model, prompt, raw response, outcome (`running`/`succeeded`/`failed`/`fenced_out`/`abandoned`), error, timings. |
 | `extracted_values` | One row per `(version_id, field_key)`, **insert-only** (a trigger rejects UPDATE). `value` null = gap with `gap_reason`. `evidence` plus `evidence_start/end` offsets into that version's text. `warning` when the value does not appear inside its own quote. `previous_value_id` links to the same field in the version it was compared against. |
-| `reviews` | **Append-only.** `approve`, or `correct` with a value and optional note. `carried_from_review_id` is set when a review was copied forward to a new version. |
+| `reviews` | **Append-only.** `approve`, or `correct` with a value and optional note. `reviewer_id` is who decided; `carried_from_review_id` is set when a review was copied forward, and a carried review keeps the **original** reviewer. |
+| `audit_events` | **Append-only** (a trigger rejects UPDATE and DELETE). Actor, action, document/version/value, JSON details, time. Written in the **same transaction** as the action it records, so the log cannot disagree with the data. |
+| `users`, `sessions`, `accounts`, `verifications` | Better Auth (email + password). `document_versions.uploaded_by_id` links each upload to a user. |
 
 Decisions:
 - **A correction is an annotation, not a replacement.** The extracted value is never overwritten. The trusted value is the latest correction, otherwise the extraction. This keeps a record of what the model said versus what a human said, and carry-over compares model outputs across versions without human edits muddying the match.
@@ -135,6 +138,19 @@ Changed fields go back to pending with `previous_value_id`, so the UI shows the 
 
 On the fixtures, the revised invoice adds "(REVISED)" and a new paragraph and changes the chair quantity, due date and total. Only `due_date` and `total_amount` come back for review. This is a unit test against the real parsed text (`packages/core`) and an integration test through the worker.
 
+## Authentication and audit trail
+
+Better Auth (email + password) runs **inside the Fastify API**, because the API is where uploads and reviews are written and so where "who did this" must be known. Its tables live in the same Postgres via Prisma. The Next.js app proxies `/api/auth/*` to it, so the browser holds an httpOnly session cookie on a single origin.
+
+- Every document and value route requires a session (401 otherwise); `/health` stays open.
+- **Sign-up is disabled.** Accounts come from `fixtures/users.json`, seeded idempotently on API boot (see [CREDENTIALS.md](CREDENTIALS.md)). This also keeps a public deployment from becoming an open LLM-spend endpoint.
+- Traceability:
+  - each version records its uploader;
+  - each review records its reviewer;
+  - a carried-over review is still attributed to the person who made the decision, and labelled as carried from vN;
+  - the system (seed, worker, reconciler) appears in the trail as itself.
+- Audit actions: `document.uploaded`, `version.uploaded`, `value.approved`, `value.corrected` (with the extracted value, the correction and the note), `extraction.retry_requested`, `extraction.succeeded` (fields, gaps, warnings, how many reviews carried over and from which version), `extraction.failed`, `extraction.abandoned`. `GET /documents/:id/audit` returns them; the UI shows them in the Activity panel.
+
 ## Open decisions in the brief
 
 | Decision | Choice | Why |
@@ -148,11 +164,13 @@ On the fixtures, the revised invoice adds "(REVISED)" and a new paragraph and ch
 | Retries | Postgres-owned (BullMQ `attempts: 1`), capped at 3 lost attempts | One retry system, visible to the user |
 | UI framework | Next.js App Router with shadcn/ui (Rhea style) | Real URLs per document and version; the `/api` route handler keeps the browser same-origin and reads `API_URL` at request time, so one image runs locally and on EC2. Pages are client components: all data is live review state fetched with TanStack Query. |
 | LLM | Groq `openai/gpt-oss-120b`, strict JSON schema | Fast and cheap; same client works for OpenAI by changing env |
+| Accounts | Seeded from a file, sign-up disabled | Auditability needs real identities; open sign-up on a public link would let anyone spend LLM credit |
+| Audit log | Separate append-only table written in the action's transaction | Reviews alone don't capture uploads, retries or worker outcomes; same-transaction writes mean an action and its record never disagree |
 | Without an API key | Worker logs a warning and uses a deterministic fake extractor | `docker compose up` always works. Real extraction is the LLM; the fake exists for tests. |
 
 ## What's next (not built)
 
-- Reviewer identity and auth. Reviews have no author yet, and production has only basic auth.
+- Roles (reviewer vs. uploader vs. admin), an admin screen to manage accounts, password reset by email.
 - OCR for scanned PDFs (they currently fail visibly with "no extractable text").
 - Multi-page documents: chunk long text, keep validating evidence per version.
 - Keyboard-driven review (j/k/a/c) and a Playwright end-to-end suite. Behavior is covered by unit and integration tests today.
@@ -173,7 +191,7 @@ On the fixtures, the revised invoice adds "(REVISED)" and a new paragraph and ch
 
 ```sh
 cd infra/terraform && terraform init && terraform apply -var ssh_cidr=$(curl -s ifconfig.me)/32
-cd ../.. && deploy/push.sh <public_ip>      # needs GROQ_API_KEY, BASIC_AUTH_USER, BASIC_AUTH_PASSWORD in .env
+cd ../.. && deploy/push.sh <public_ip>      # needs GROQ_API_KEY in .env; sets BETTER_AUTH_URL/SECRET on the box
 ```
 
-One t3.small (Ubuntu 24.04, Elastic IP). Only port 80 is open to the world, where Caddy sits with basic auth in front of the web app. SSH is limited to your IP; Postgres and Redis are not published. `docker-compose.prod.yml` layers this over the same compose file used locally.
+One t3.small (Ubuntu 24.04, Elastic IP). Only port 80 is open to the world, where Caddy proxies to the web app; the app requires sign-in. SSH is limited to your IP; Postgres and Redis are not published. `docker-compose.prod.yml` layers this over the same compose file used locally.

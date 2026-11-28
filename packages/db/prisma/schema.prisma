@@ -59,10 +59,13 @@ model DocumentVersion {
   heartbeatAt   DateTime?     @map("heartbeat_at")
   extractedAt   DateTime?     @map("extracted_at")
   createdAt     DateTime      @default(now()) @map("created_at")
+  /// Who uploaded this version. Null for fixture versions seeded by the system.
+  uploadedById  String?       @map("uploaded_by_id")
 
-  document Document            @relation(fields: [documentId], references: [id], onDelete: Cascade)
-  attempts ExtractionAttempt[]
-  values   ExtractedValue[]
+  document   Document            @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  uploadedBy User?               @relation("VersionUploads", fields: [uploadedById], references: [id], onDelete: SetNull)
+  attempts   ExtractionAttempt[]
+  values     ExtractedValue[]
 
   @@unique([documentId, versionNumber])
   @@index([status, heartbeatAt])
@@ -122,12 +125,104 @@ model Review {
   value               String?
   note                String?
   carriedFromReviewId String?        @map("carried_from_review_id") @db.Uuid
+  /// Who made the decision. A carried-over review keeps the original reviewer.
+  reviewerId          String?        @map("reviewer_id")
   createdAt           DateTime       @default(now()) @map("created_at")
 
+  reviewer       User?          @relation("Reviews", fields: [reviewerId], references: [id], onDelete: SetNull)
   extractedValue ExtractedValue @relation(fields: [valueId], references: [id], onDelete: Cascade)
   carriedFrom    Review?        @relation("ReviewCarry", fields: [carriedFromReviewId], references: [id], onDelete: SetNull)
   carriedTo      Review[]       @relation("ReviewCarry")
 
   @@index([valueId, createdAt])
   @@map("reviews")
+}
+
+/// Append-only trail of every upload, review, and extraction outcome. A trigger
+/// rejects UPDATE and DELETE. Written in the same transaction as the action.
+model AuditEvent {
+  id         String   @id @default(uuid()) @db.Uuid
+  /// Null when the system acted (seed, worker, reconciler).
+  actorId    String?  @map("actor_id")
+  /// Display name at the time of the event, so the log reads correctly even if a user changes later.
+  actorLabel String   @map("actor_label")
+  action     String
+  documentId String?  @map("document_id")
+  versionId  String?  @map("version_id") @db.Uuid
+  valueId    String?  @map("value_id") @db.Uuid
+  details    Json     @default("{}")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  actor User? @relation("AuditActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([documentId, createdAt])
+  @@index([actorId, createdAt])
+  @@map("audit_events")
+}
+
+// ---- Better Auth (email + password). Field names follow Better Auth's schema. ----
+
+model User {
+  id            String    @id
+  name          String
+  email         String    @unique
+  emailVerified Boolean   @default(false) @map("email_verified")
+  image         String?
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  sessions    Session[]
+  accounts    Account[]
+  uploads     DocumentVersion[] @relation("VersionUploads")
+  reviews     Review[]          @relation("Reviews")
+  auditEvents AuditEvent[]      @relation("AuditActor")
+
+  @@map("users")
+}
+
+model Session {
+  id        String   @id
+  expiresAt DateTime @map("expires_at")
+  token     String   @unique
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  ipAddress String?  @map("ip_address")
+  userAgent String?  @map("user_agent")
+  userId    String   @map("user_id")
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("sessions")
+}
+
+model Account {
+  id                    String    @id
+  accountId             String    @map("account_id")
+  providerId            String    @map("provider_id")
+  userId                String    @map("user_id")
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accessToken           String?   @map("access_token")
+  refreshToken          String?   @map("refresh_token")
+  idToken               String?   @map("id_token")
+  accessTokenExpiresAt  DateTime? @map("access_token_expires_at")
+  refreshTokenExpiresAt DateTime? @map("refresh_token_expires_at")
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now()) @map("created_at")
+  updatedAt             DateTime  @updatedAt @map("updated_at")
+
+  @@index([userId])
+  @@map("accounts")
+}
+
+model Verification {
+  id         String   @id
+  identifier String
+  value      String
+  expiresAt  DateTime @map("expires_at")
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@index([identifier])
+  @@map("verifications")
 }

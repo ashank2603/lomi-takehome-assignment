@@ -1,5 +1,7 @@
+import type { Actor } from "./actor.js";
 import type {
   AttemptView,
+  AuditEventView,
   DocumentDetail,
   DocumentListItem,
   ProgressCounts,
@@ -70,15 +72,16 @@ export type RetryResult =
   | StoreFailure;
 
 export interface DocumentStore {
-  createDocument(input: CreateDocumentInput): Promise<CreatedDocument>;
-  addVersion(documentId: string, bytes: Buffer): Promise<AddVersionResult>;
+  createDocument(input: CreateDocumentInput, actor: Actor): Promise<CreatedDocument>;
+  addVersion(documentId: string, bytes: Buffer, actor: Actor): Promise<AddVersionResult>;
   listDocuments(): Promise<DocumentListItem[]>;
   getDocument(
     documentId: string,
     versionNumber?: number,
   ): Promise<DocumentDetail | "missing_document" | "missing_version">;
   getProgress(documentId: string): Promise<ProgressCounts | null>;
-  reviewValue(valueId: string, review: ReviewRequest): Promise<ReviewResult>;
-  retry(documentId: string): Promise<RetryResult>;
+  reviewValue(valueId: string, review: ReviewRequest, actor: Actor): Promise<ReviewResult>;
+  retry(documentId: string, actor: Actor): Promise<RetryResult>;
+  listAudit(documentId: string): Promise<AuditEventView[] | null>;
   listAttempts(documentId: string, versionNumber: number): Promise<AttemptView[] | null>;
 }

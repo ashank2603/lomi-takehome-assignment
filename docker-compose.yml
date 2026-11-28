@@ -50,6 +50,9 @@ services:
       HOST: 0.0.0.0
       RUN_MIGRATIONS: "1"
       SEED_FIXTURES: "1"
+      # Better Auth. BETTER_AUTH_URL is the origin the browser uses (the web app).
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:-local-development-secret-change-me-0123456789}
+      BETTER_AUTH_URL: ${BETTER_AUTH_URL:-http://localhost:3000}
     ports:
       - "3001:3001"
     volumes:

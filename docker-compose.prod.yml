@@ -1,8 +1,8 @@
 # Production overlay for the EC2 box:
 #   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
-# Caddy is the only public entry point and puts basic auth in front of the UI,
-# so the box is not an open LLM-spend proxy. Postgres, Redis, the API and the web
-# server are reachable only on the compose network.
+# Caddy is the only public entry point. The app itself requires sign-in (Better
+# Auth, sign-up disabled), so only seeded accounts can upload or review.
+# Postgres, Redis, the API and the web server are reachable only on the compose network.
 
 services:
   postgres:
@@ -14,6 +14,9 @@ services:
   api:
     ports: !reset []
     restart: unless-stopped
+    environment:
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?set BETTER_AUTH_SECRET in .env (deploy/push.sh generates one)}
+      BETTER_AUTH_URL: ${BETTER_AUTH_URL:?set BETTER_AUTH_URL to the public URL, e.g. http://<elastic-ip>}
   worker:
     restart: unless-stopped
   web:
@@ -24,9 +27,6 @@ services:
     restart: unless-stopped
     ports:
       - "80:80"
-    environment:
-      BASIC_AUTH_USER: ${BASIC_AUTH_USER:?set BASIC_AUTH_USER in .env}
-      BASIC_AUTH_HASH: ${BASIC_AUTH_HASH:?set BASIC_AUTH_HASH in .env (deploy/push.sh does this)}
     volumes:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data

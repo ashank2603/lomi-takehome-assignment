@@ -1,0 +1,4 @@
+[
+  { "email": "user1@lomilabs.ai", "name": "User One", "password": "lomi@123" },
+  { "email": "user2@lomilabs.ai", "name": "User Two", "password": "lomi@123" }
+]

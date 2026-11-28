@@ -14,8 +14,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@/components/ui/skeleton";
 import { api, inFlight, pollWhile } from "./api";
 import { RetryDialog, UploadVersionDialog } from "./dialogs";
+import { Activity } from "./Activity";
 import { DocumentText } from "./DocumentText";
-import { attentionOf, byAttention, humanize, type Attention } from "./format";
+import { attentionOf, byAttention, humanize, timeAgo, type Attention } from "./format";
 import { useNavigate } from "./route";
 import { StatusBadge } from "./status";
 import { ValueCard } from "./ValueCard";
@@ -58,6 +59,9 @@ export function DocumentDetailPage({ id, version }: { id: string; version: numbe
             <Badge variant="outline">{humanize(doc.type)}</Badge>
             <VersionPicker doc={doc} />
             <StatusBadge status={doc.version.status} />
+            <span className="text-xs text-muted-foreground" title={new Date(doc.version.createdAt).toLocaleString()}>
+              v{doc.version.number} uploaded by {doc.version.uploadedBy.name} · {timeAgo(doc.version.createdAt)}
+            </span>
           </div>
         </div>
         {doc.version.isCurrent && (
@@ -88,6 +92,10 @@ export function DocumentDetailPage({ id, version }: { id: string; version: numbe
       )}
 
       <Body doc={doc} selected={selected} onSelect={setSelected} />
+      <Activity
+        documentId={doc.id}
+        refreshKey={`${doc.versions.map((v) => `${v.number}:${v.status}`).join(",")}:${doc.values.reduce((n, value) => n + value.reviews.length, 0)}`}
+      />
       <Attempts documentId={doc.id} version={doc.version.number} status={doc.version.status} />
     </div>
   );

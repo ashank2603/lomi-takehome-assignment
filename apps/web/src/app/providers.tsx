@@ -1,11 +1,14 @@
 "use client";
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useState, type ReactNode } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { useEffect, useState, type ReactNode } from "react";
 import { Separator } from "@/components/ui/separator";
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { Toaster } from "@/components/ui/sonner";
+import { Skeleton } from "@/components/ui/skeleton";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { authClient } from "@/lib/auth-client";
 import { AppSidebar } from "@/AppSidebar";
 import { useDocuments } from "@/documents";
 import { useRoute } from "@/route";
@@ -15,11 +18,34 @@ export function Providers({ children }: { children: ReactNode }) {
   return (
     <QueryClientProvider client={client}>
       <TooltipProvider>
-        <Shell>{children}</Shell>
+        <Gate>{children}</Gate>
         <Toaster position="bottom-right" />
       </TooltipProvider>
     </QueryClientProvider>
   );
+}
+
+/** Public pages render bare; everything else needs a session and gets the app shell. */
+function Gate({ children }: { children: ReactNode }) {
+  const pathname = usePathname();
+  const router = useRouter();
+  const session = authClient.useSession();
+  const isPublic = pathname === "/sign-in";
+  const signedOut = !session.isPending && !session.data;
+
+  useEffect(() => {
+    if (!isPublic && signedOut) router.replace(`/sign-in?next=${encodeURIComponent(pathname)}`);
+  }, [isPublic, signedOut, pathname, router]);
+
+  if (isPublic) return <>{children}</>;
+  if (session.isPending || signedOut) {
+    return (
+      <div className="flex min-h-svh items-center justify-center">
+        <Skeleton className="h-8 w-48" />
+      </div>
+    );
+  }
+  return <Shell>{children}</Shell>;
 }
 
 function Shell({ children }: { children: ReactNode }) {

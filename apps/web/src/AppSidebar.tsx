@@ -1,7 +1,18 @@
 "use client";
 
 import Link from "next/link";
-import { FileText, LayoutDashboard, Upload } from "lucide-react";
+import { ChevronsUpDown, FileText, LayoutDashboard, LogOut, Upload } from "lucide-react";
+import { useRouter } from "next/navigation";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { authClient } from "@/lib/auth-client";
 import { Button } from "@/components/ui/button";
 import {
   Sidebar,
@@ -105,10 +116,55 @@ export function AppSidebar({ route }: { route: Route }) {
       </SidebarContent>
 
       <SidebarFooter>
-        <p className="px-2 pb-1 text-xs text-muted-foreground">
+        <p className="px-2 text-xs text-muted-foreground">
           {toReview > 0 ? `${toReview} values waiting for review` : "Nothing waiting for review"}
         </p>
+        <UserMenu />
       </SidebarFooter>
     </Sidebar>
+  );
+}
+
+function UserMenu() {
+  const router = useRouter();
+  const session = authClient.useSession();
+  const user = session.data?.user;
+  if (!user) return null;
+  const initials = user.name
+    .split(/\s+/)
+    .map((part) => part[0])
+    .join("")
+    .slice(0, 2)
+    .toUpperCase();
+  return (
+    <SidebarMenu>
+      <SidebarMenuItem>
+        <DropdownMenu>
+          <DropdownMenuTrigger render={<SidebarMenuButton size="lg" />}>
+            <div className="flex size-8 items-center justify-center rounded-lg bg-sidebar-primary text-xs font-semibold text-sidebar-primary-foreground">
+              {initials}
+            </div>
+            <div className="grid flex-1 text-left leading-tight">
+              <span className="truncate text-sm font-medium">{user.name}</span>
+              <span className="truncate text-xs text-muted-foreground">{user.email}</span>
+            </div>
+            <ChevronsUpDown className="ml-auto" />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent side="top" align="start" className="min-w-56">
+            <DropdownMenuGroup>
+              <DropdownMenuLabel>Signed in as {user.email}</DropdownMenuLabel>
+            </DropdownMenuGroup>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              onClick={() => {
+                void authClient.signOut().then(() => router.replace("/sign-in"));
+              }}
+            >
+              <LogOut /> Sign out
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </SidebarMenuItem>
+    </SidebarMenu>
   );
 }

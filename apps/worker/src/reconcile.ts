@@ -38,8 +38,10 @@ export async function reconcileOnce(deps: ReconcileDeps): Promise<ReconcileResul
     if (!locked[0]?.locked) return null;
 
     // Ages are computed by Postgres so worker clocks never matter.
-    const stale = await tx.$queryRaw<{ id: string; attempt_id: string | null; attempt_count: number; ms_since_heartbeat: number | null }[]>`
-      SELECT id::text AS id, attempt_id, attempt_count,
+    const stale = await tx.$queryRaw<
+      { id: string; document_id: string; version_number: number; attempt_id: string | null; attempt_count: number; ms_since_heartbeat: number | null }[]
+    >`
+      SELECT id::text AS id, document_id, version_number, attempt_id, attempt_count,
              (EXTRACT(EPOCH FROM (now() - heartbeat_at)) * 1000)::float8 AS ms_since_heartbeat
       FROM document_versions
       WHERE status = 'extracting'
@@ -73,6 +75,16 @@ export async function reconcileOnce(deps: ReconcileDeps): Promise<ReconcileResul
         `;
         requeued.push(row.id);
       }
+      await tx.auditEvent.create({
+        data: {
+          actorId: null,
+          actorLabel: "System (reconciler)",
+          action: "extraction.abandoned",
+          documentId: row.document_id,
+          versionId: row.id,
+          details: { version: row.version_number, attempt: row.attempt_count, outcome: action === "fail" ? "failed" : "requeued" },
+        },
+      });
       if (row.attempt_id !== null) {
         await tx.extractionAttempt.updateMany({
           where: { id: row.attempt_id, outcome: "running" },

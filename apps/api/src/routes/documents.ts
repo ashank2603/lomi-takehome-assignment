@@ -40,7 +40,7 @@ export function registerDocumentRoutes(
       type,
       title: titleFrom(upload.title, pdf.file.filename),
       bytes: pdf.file.bytes,
-    });
+    }, request.actor);
     await enqueue(created.version.id);
     const body: UploadResponse = created;
     return reply.status(201).send(body);
@@ -52,7 +52,7 @@ export function registerDocumentRoutes(
     const pdf = takePdf(upload.file);
     if (!pdf.ok) return sendError(reply, 400, pdf.errorCode, pdf.message);
 
-    const result = await store.addVersion(request.params.id, pdf.file.bytes);
+    const result = await store.addVersion(request.params.id, pdf.file.bytes, request.actor);
     if (!result.ok) return sendError(reply, result.statusCode, result.errorCode, result.message);
     await enqueue(result.version.id);
     const body: UploadResponse = { document: result.document, version: result.version };
@@ -60,6 +60,14 @@ export function registerDocumentRoutes(
   });
 
   app.get("/documents", async () => ({ documents: await store.listDocuments() }));
+
+  app.get<{ Params: { id: string } }>("/documents/:id/audit", async (request, reply) => {
+    const events = await store.listAudit(request.params.id);
+    if (!events) return sendError(reply, 404, "not_found", "Document not found");
+    return { events };
+  });
+
+  app.get("/me", async (request) => ({ actor: request.actor }));
 
   app.get<{ Params: { id: string; n: string } }>("/documents/:id/versions/:n/attempts", async (request, reply) => {
     const versionNumber = parseVersionNumber(request.params.n);
@@ -99,7 +107,7 @@ export function registerDocumentRoutes(
   });
 
   app.post<{ Params: { id: string } }>("/documents/:id/retry", async (request, reply) => {
-    const result = await store.retry(request.params.id);
+    const result = await store.retry(request.params.id, request.actor);
     if (!result.ok) return sendError(reply, result.statusCode, result.errorCode, result.message);
     await enqueue(result.version.id);
     return { documentId: result.documentId, version: result.version };
@@ -115,7 +123,7 @@ export function registerDocumentRoutes(
         "Review must approve the value or correct it with a new value",
       );
     }
-    const result = await store.reviewValue(request.params.id, parsed.data);
+    const result = await store.reviewValue(request.params.id, parsed.data, request.actor);
     if (!result.ok) return sendError(reply, result.statusCode, result.errorCode, result.message);
     return { value: result.value };
   });

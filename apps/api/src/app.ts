@@ -1,6 +1,8 @@
 import multipart from "@fastify/multipart";
 import Fastify, { type FastifyInstance } from "fastify";
 import type { ExtractEnqueuer } from "@lomi/queue";
+import type { IncomingHttpHeaders } from "node:http";
+import type { Actor } from "./actor.js";
 import { documentTypesFrom, loadExpectedFields, type FieldSpec } from "./expected-fields.js";
 import { registerErrorHandler } from "./http-error.js";
 import { registerDocumentRoutes } from "./routes/documents.js";
@@ -20,7 +22,23 @@ export interface BuildAppOptions {
   enqueuer?: ExtractEnqueuer;
   /** Reports whether Postgres and Redis answer. Without it /health only proves the process is up. */
   checkDependencies?: () => Promise<Record<string, boolean>>;
+  /**
+   * Authentication. Without it every request acts as an anonymous actor (unit
+   * tests); with it, document and value routes return 401 without a session.
+   */
+  auth?: {
+    handler: (request: Request) => Promise<Response>;
+    actorFromHeaders: (headers: IncomingHttpHeaders) => Promise<Actor | null>;
+  };
 }
+
+declare module "fastify" {
+  interface FastifyRequest {
+    actor: Actor;
+  }
+}
+
+const ANONYMOUS: Actor = { id: null, name: "Anonymous (auth disabled)", email: null };
 
 export function buildApp(options?: BuildAppOptions): FastifyInstance {
   const maxUploadBytes = options?.maxUploadBytes ?? DEFAULT_MAX_UPLOAD_BYTES;
@@ -62,9 +80,58 @@ export function buildApp(options?: BuildAppOptions): FastifyInstance {
     });
   });
 
+  const auth = options?.auth;
+  if (auth) {
+    // Better Auth speaks Fetch Request/Response; bridge Fastify to it. The raw
+    // body is passed through untouched (an empty sign-out body is valid).
+    app.register(async (authScope) => {
+      authScope.removeAllContentTypeParsers();
+      authScope.addContentTypeParser("*", { parseAs: "string" }, (_request, body, done) => done(null, body));
+      authScope.route({
+      method: ["GET", "POST"],
+      url: "/auth/*",
+      handler: async (request, reply) => {
+        const url = new URL(request.url, `http://${request.headers.host ?? "localhost"}`);
+        const headers = new Headers();
+        for (const [key, value] of Object.entries(request.headers)) {
+          if (value !== undefined) headers.set(key, Array.isArray(value) ? value.join(", ") : value);
+        }
+        const response = await auth.handler(
+          new Request(url, {
+            method: request.method,
+            headers,
+            ...(typeof request.body === "string" && request.body.length > 0 ? { body: request.body } : {}),
+          }),
+        );
+        reply.status(response.status);
+        response.headers.forEach((value, key) => {
+          if (key !== "set-cookie") reply.header(key, value);
+        });
+        const cookies = response.headers.getSetCookie();
+        if (cookies.length > 0) reply.header("set-cookie", cookies);
+        return reply.send(response.body ? await response.text() : null);
+      },
+      });
+    });
+  }
+
   if (options?.store) {
+    const store = options.store;
     const enqueuer = options.enqueuer;
-    registerDocumentRoutes(app, options.store, documentTypes, async (versionId) => {
+    app.decorateRequest("actor", null as unknown as Actor);
+    app.register(async (scope) => {
+      scope.addHook("preHandler", async (request, reply) => {
+        if (!auth) {
+          request.actor = ANONYMOUS;
+          return;
+        }
+        const actor = await auth.actorFromHeaders(request.headers);
+        if (!actor) {
+          return reply.status(401).send({ error: { code: "unauthenticated", message: "Sign in to continue" } });
+        }
+        request.actor = actor;
+      });
+      registerDocumentRoutes(scope, store, documentTypes, async (versionId) => {
       if (!enqueuer) return;
       try {
         await enqueuer.enqueue(versionId);
@@ -73,6 +140,7 @@ export function buildApp(options?: BuildAppOptions): FastifyInstance {
         // re-enqueues queued rows from Postgres, so a Redis outage only delays it.
         app.log.warn({ err: error, versionId }, "enqueue failed; reconciler will pick it up");
       }
+    });
     });
   }
 

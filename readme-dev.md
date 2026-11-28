@@ -15,6 +15,8 @@ pnpm install
 cp .env.example .env     # add GROQ_API_KEY; leave it empty to use the fake extractor
 ```
 
+Sign in with an account from [CREDENTIALS.md](CREDENTIALS.md) (`user1@lomilabs.ai` / `lomi@123`). Sign-up is disabled; add accounts to `fixtures/users.json` and restart the API.
+
 `pnpm-workspace.yaml` lists which packages may run install scripts (`allowBuilds`). pnpm 12 fails the install on any unlisted one. If you add a dependency with a postinstall step, add it there as `true`, or as `false` if it's optional (as with `msgpackr-extract`).
 
 ## Running
@@ -103,6 +105,8 @@ zod request schemas and response types. Change a response shape here first, then
 | `src/routes/documents.ts` | All document/value routes, multipart parsing, PDF magic-byte check |
 | `src/postgres-store.ts` | Reads and writes for the API: uploads, version numbering, 409 rules, review writes, view mapping |
 | `src/seed.ts` | Idempotent seed of fixture v1 |
+| `src/auth.ts` | Better Auth config (email + password, sign-up disabled, base path `/auth`), session → `Actor`, user seeding from `fixtures/users.json` |
+| `src/actor.ts` | `Actor` passed to every write; the store writes an audit row in the same transaction |
 
 ### `apps/worker`
 | File | Contents |
@@ -119,7 +123,9 @@ Next.js 16 (App Router, Turbopack) with shadcn/ui in the **Rhea** style on Base 
 | `src/app/layout.tsx`, `src/app/providers.tsx` | Root layout; client providers (TanStack Query, tooltips, toasts) and the sidebar shell |
 | `src/app/page.tsx` | `/`: review queue |
 | `src/app/documents/[id]/page.tsx`, `.../v/[n]/page.tsx` | Current version and read-only history |
-| `src/app/api/[...path]/route.ts` | Same-origin proxy to Fastify; reads `API_URL` per request |
+| `src/app/api/[...path]/route.ts` | Same-origin proxy to Fastify (incl. `/api/auth/*`); forwards cookies both ways; reads `API_URL` per request |
+| `src/app/sign-in/page.tsx`, `src/lib/auth-client.ts` | Sign-in form and the Better Auth React client; `providers.tsx` gates every other page on a session |
+| `src/Activity.tsx` | Per-document audit timeline |
 | `src/AppSidebar.tsx` | Documents grouped by type, status icons, pending counts, upload button |
 | `src/Overview.tsx` | Stats and the documents table |
 | `src/DocumentDetail.tsx` | Detail page, version picker, summary, attempts debug panel |
@@ -140,7 +146,8 @@ Next.js 16 (App Router, Turbopack) with shadcn/ui in the **Rhea** style on Base 
 | `packages/core/src/core.test.ts` | nothing | normalization, evidence, warnings, carry-over (incl. fixture acceptance), review state, stale decisions |
 | `packages/extraction/src/extraction.test.ts` | nothing | real PDF parsing, gaps, hallucinated quotes, schema, client selection |
 | `packages/queue/src/index.test.ts` | nothing | job id and options contract |
-| `apps/api/src/*.test.ts` | embedded Postgres | routes, 409 rules, enqueue behavior, insert-only values, seed |
+| `apps/api/src/*.test.ts` | embedded Postgres (except `auth.test.ts`) | routes, 409 rules, enqueue behavior, insert-only values, seed, uploader/reviewer recorded, audit rows, append-only audit |
+| `apps/api/src/auth.test.ts` | nothing (Better Auth memory adapter) | sign-in through the Fastify bridge, session → actor, 401, sign-out, wrong password, sign-up refused, idempotent user seed |
 | `apps/worker/src/worker.test.ts` | embedded Postgres | double run, stale worker fenced out, crash recovery, flush recovery, failure → retry, malformed JSON, corrupt PDF, carry-over on invoice v2, v2 during v1 |
 
 Run one file: `pnpm --filter @lomi/worker exec vitest run src/worker.test.ts`.
@@ -163,6 +170,13 @@ Worker tests use `FakeLlmClient`, so they never call a real LLM. To try the real
 - **Why did a field become a gap?** Open "Debug: extraction attempts" on the document. It shows the exact prompt and raw model JSON. `evidence_not_found` means the model's quote isn't in the parsed text.
 - **Queue state:** `redis-cli -p 6380 keys 'bull:extraction:*'`. An empty Redis is fine; the reconciler rebuilds it from Postgres.
 - **Database:** `select status, attempt_count, error_message from document_versions;` and `select outcome, error_message from extraction_attempts order by created_at desc;`
+
+## Auth notes
+
+- The API mounts Better Auth at `/auth/*` with a raw-body parser; the web proxy maps `/api/auth/*` to it and forwards `cookie`/`set-cookie`, `origin` and `user-agent`.
+- `BETTER_AUTH_URL` must be the origin the browser uses (the web app), or Better Auth rejects the request's `Origin`. Extra origins go in `TRUSTED_ORIGINS` (comma-separated).
+- Without `auth`, `buildApp()` runs every request as an anonymous actor. Unit tests rely on this; production always passes `auth`.
+- Clearing test data: `TRUNCATE ... audit_events` works (TRUNCATE skips row triggers); `DELETE`/`UPDATE` are rejected on purpose.
 
 ## Gotchas
 

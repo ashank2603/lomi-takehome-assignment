@@ -38,8 +38,17 @@ export interface ProgressCounts {
   carriedOver: number;
 }
 
+/** Who did something. id/email are null when the system acted (seed, worker). */
+export interface ActorView {
+  id: string | null;
+  name: string;
+  email: string | null;
+}
+
 export interface ReviewView {
   id: string;
+  /** For a carried-over review this is the original reviewer. */
+  reviewer: ActorView;
   decision: ReviewDecision;
   value: string | null;
   note: string | null;
@@ -81,6 +90,7 @@ export interface VersionView {
   errorMessage: string | null;
   attemptCount: number;
   createdAt: string;
+  uploadedBy: ActorView;
 }
 
 export interface DocumentDetail {
@@ -153,4 +163,30 @@ export interface AttemptListResponse {
 
 export interface DocumentTypesResponse {
   types: { type: string; fields: { field: string; type: string }[] }[];
+}
+
+export const auditActions = [
+  "document.uploaded",
+  "version.uploaded",
+  "value.approved",
+  "value.corrected",
+  "extraction.retry_requested",
+  "extraction.succeeded",
+  "extraction.failed",
+  "extraction.abandoned",
+] as const;
+export type AuditAction = (typeof auditActions)[number];
+
+export interface AuditEventView {
+  id: string;
+  action: AuditAction | string;
+  actor: ActorView;
+  versionNumber: number | null;
+  fieldKey: string | null;
+  details: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface AuditListResponse {
+  events: AuditEventView[];
 }

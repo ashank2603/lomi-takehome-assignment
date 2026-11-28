@@ -3,7 +3,7 @@ import type { ApiErrorBody } from "@lomi/contracts";
 
 export function sendError(
   reply: FastifyReply,
-  statusCode: 400 | 404 | 409 | 413,
+  statusCode: 400 | 401 | 404 | 409 | 413,
   errorCode: string,
   message: string,
 ): FastifyReply {

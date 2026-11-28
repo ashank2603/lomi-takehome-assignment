@@ -31,7 +31,8 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  await prisma.$executeRawUnsafe("TRUNCATE TABLE documents CASCADE");
+  // TRUNCATE bypasses the append-only row triggers on audit_events.
+  await prisma.$executeRawUnsafe("TRUNCATE TABLE documents, audit_events, users CASCADE");
   await rm(pdfDir, { recursive: true, force: true });
   await mkdir(pdfDir, { recursive: true });
 });
@@ -48,6 +49,53 @@ describe("document endpoints", () => {
     app = buildApp({ store, ...options });
     return app;
   }
+
+  it("records who uploaded and who reviewed, with one audit event per action", async () => {
+    const user = await prisma.user.create({ data: { id: "u-1", name: "User One", email: "user1@lomilabs.ai", emailVerified: true } });
+    app = buildApp({
+      store,
+      auth: {
+        handler: () => Promise.resolve(new Response(null, { status: 404 })),
+        actorFromHeaders: (headers) => Promise.resolve(headers.cookie === "ok" ? { id: user.id, name: user.name, email: user.email } : null),
+      },
+    });
+    const api = app;
+    const denied = await api.inject({ method: "GET", url: "/documents" });
+    expect(denied.statusCode).toBe(401);
+
+    const created = await api.inject({
+      method: "POST",
+      url: "/documents",
+      headers: { cookie: "ok", ...form({ fields: { type: "invoice" }, file: { filename: "invoice.pdf", bytes: pdf } }).headers },
+      payload: form({ fields: { type: "invoice" }, file: { filename: "invoice.pdf", bytes: pdf } }).payload,
+    });
+    expect(created.statusCode).toBe(201);
+    const { document, version } = created.json<UploadResponse>();
+    expect((await prisma.documentVersion.findUniqueOrThrow({ where: { id: version.id } })).uploadedById).toBe(user.id);
+
+    await store.saveExtraction(version.id, "Invoice Number: INV-1", [
+      { fieldKey: "invoice_number", value: "INV-1", evidence: "Invoice Number: INV-1", gapReason: null },
+    ]);
+    const valueId = (await prisma.extractedValue.findFirstOrThrow({ where: { versionId: version.id } })).id;
+    const reviewed = await api.inject({
+      method: "POST",
+      url: `/values/${valueId}/review`,
+      headers: { cookie: "ok", "content-type": "application/json" },
+      payload: JSON.stringify({ decision: "correct", value: "INV-1A", note: "typo" }),
+    });
+    expect(reviewed.statusCode).toBe(200);
+    expect(reviewed.json<{ value: { reviews: { reviewer: { email: string } }[] } }>().value.reviews[0]?.reviewer.email).toBe("user1@lomilabs.ai");
+
+    const trail = await api.inject({ method: "GET", url: `/documents/${document.id}/audit`, headers: { cookie: "ok" } });
+    const events = trail.json<{ events: { action: string; actor: { email: string | null }; fieldKey: string | null; details: Record<string, unknown> }[] }>().events;
+    expect(events.map((event) => event.action)).toEqual(["value.corrected", "document.uploaded"]);
+    expect(events.every((event) => event.actor.email === "user1@lomilabs.ai")).toBe(true);
+    expect(events[0]).toMatchObject({ fieldKey: "invoice_number", details: { extracted: "INV-1", corrected: "INV-1A", note: "typo" } });
+
+    // The trail cannot be rewritten.
+    await expect(prisma.$executeRawUnsafe("UPDATE audit_events SET action = 'x'")).rejects.toThrow(/append-only/);
+    await expect(prisma.$executeRawUnsafe("DELETE FROM audit_events")).rejects.toThrow(/append-only/);
+  });
 
   it("enqueues each committed upload and new version by version id", async () => {
     const enqueuer = recordingEnqueuer();

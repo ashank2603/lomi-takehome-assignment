@@ -10,7 +10,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 import { api } from "./api";
 import { CorrectValueDialog } from "./dialogs";
-import { attentionOf, gapText, humanize, reviewText, warningText } from "./format";
+import { attentionOf, gapText, humanize, reviewText, timeAgo, warningText } from "./format";
 import { ATTENTION } from "./status";
 
 export function ValueCard(props: { value: ValueView; readOnly: boolean; selected: boolean; onSelect: () => void }) {
@@ -73,9 +73,15 @@ export function ValueCard(props: { value: ValueView; readOnly: boolean; selected
           </div>
         )}
         {latest?.decision === "correct" && latest.note && <p className="text-sm text-muted-foreground">Note: {latest.note}</p>}
-        {attention === "carried" && (
+        {latest && attention !== "carried" && (
+          <p className="text-xs text-muted-foreground" title={new Date(latest.createdAt).toLocaleString()}>
+            {latest.decision === "approve" ? "Approved" : "Corrected"} by {latest.reviewer.name} · {timeAgo(latest.createdAt)}
+          </p>
+        )}
+        {attention === "carried" && latest && (
           <p className="text-xs text-muted-foreground">
-            Kept from v{value.previous?.versionNumber ?? "?"}: the quoted evidence is unchanged in this version.
+            {latest.decision === "approve" ? "Approved" : "Corrected"} by {latest.reviewer.name} in v{value.previous?.versionNumber ?? "?"}, kept
+            because the quoted evidence is unchanged in this version.
           </p>
         )}
 

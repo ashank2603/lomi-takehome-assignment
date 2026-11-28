@@ -25,7 +25,8 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  await prisma.$executeRawUnsafe("TRUNCATE TABLE documents CASCADE");
+  // TRUNCATE bypasses the append-only row triggers on audit_events.
+  await prisma.$executeRawUnsafe("TRUNCATE TABLE documents, audit_events, users CASCADE");
 });
 
 const deps = (llm: LlmClient = new FakeLlmClient(), heartbeatMs = 10_000) => ({ prisma, llm, fieldSpecs, heartbeatMs });
@@ -116,6 +117,7 @@ describe("extractVersion", () => {
     const failed = await prisma.documentVersion.findUniqueOrThrow({ where: { id: versionId } });
     expect(failed).toMatchObject({ status: "failed", attemptId: null });
     expect(failed.errorMessage).toContain("upstream 503");
+    expect(await prisma.auditEvent.count({ where: { versionId, action: "extraction.failed" } })).toBe(1);
     expect(await valuesOf(versionId)).toHaveLength(0);
 
     // What POST /documents/:id/retry does.
@@ -172,6 +174,7 @@ describe("reconcileOnce", () => {
     expect(enqueued.sort()).toEqual([queued.versionId, dead.versionId].sort());
     expect(await statusOf(live.versionId)).toBe("extracting");
     expect(await statusOf(done.versionId)).toBe("extracted");
+    expect(await prisma.auditEvent.count({ where: { action: "extraction.abandoned" } })).toBe(2);
     const exhaustedRow = await prisma.documentVersion.findUniqueOrThrow({ where: { id: exhausted.versionId } });
     expect(exhaustedRow.errorMessage).toMatch(/abandoned/i);
 
@@ -186,12 +189,13 @@ describe("re-extraction and carry-over", () => {
   it("invoice v2: three reviews carry over (correction included), due date and total go back to pending", async () => {
     const { documentId, versionId: v1 } = await addDocument();
     await extractVersion(deps(), v1);
+    const reviewer = await prisma.user.create({ data: { id: `u-${randomUUID()}`, name: "User One", email: `${randomUUID()}@lomilabs.ai` } });
     for (const value of await valuesOf(v1)) {
       await prisma.review.create({
         data:
           value.fieldKey === "vendor_name"
-            ? { valueId: value.id, decision: "correct", value: "Meridian Office Supplies LLC", note: "title case" }
-            : { valueId: value.id, decision: "approve" },
+            ? { valueId: value.id, decision: "correct", value: "Meridian Office Supplies LLC", note: "title case", reviewerId: reviewer.id }
+            : { valueId: value.id, decision: "approve", reviewerId: reviewer.id },
       });
     }
 
@@ -210,6 +214,10 @@ describe("re-extraction and carry-over", () => {
     // Changed values link to v1's value so the UI can show what changed.
     const v1Due = (await valuesOf(v1)).find((value) => value.fieldKey === "due_date");
     expect(values.find((value) => value.fieldKey === "due_date")?.previousValueId).toBe(v1Due?.id);
+    // A carried-over decision is still attributed to the person who made it.
+    expect(carried.every((value) => value.reviews[0]?.reviewerId === reviewer.id)).toBe(true);
+    const succeeded = await prisma.auditEvent.findFirstOrThrow({ where: { versionId: v2, action: "extraction.succeeded" } });
+    expect(succeeded.details).toMatchObject({ version: 2, carriedOver: 3, baseVersion: 1 });
     // Nothing from v1 was deleted.
     expect(await valuesOf(v1)).toHaveLength(5);
     expect(await prisma.review.count({ where: { extractedValue: { versionId: v1 } } })).toBe(5);

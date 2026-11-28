@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type {
+  ActorView,
   AttemptView,
+  AuditEventView,
   DocumentDetail,
   DocumentListItem,
   LinkedValueView,
@@ -27,18 +29,46 @@ import type {
   ReviewResult,
   StoreFailure,
 } from "./store.js";
+import { SYSTEM_SEED, type Actor } from "./actor.js";
+
+type Tx = Prisma.TransactionClient;
+
+/** Appends to the audit trail inside the caller's transaction. */
+async function audit(
+  tx: Tx,
+  actor: Actor,
+  action: string,
+  refs: { documentId?: string; versionId?: string; valueId?: string },
+  details: Record<string, unknown> = {},
+): Promise<void> {
+  await tx.auditEvent.create({
+    data: {
+      actorId: actor.id,
+      actorLabel: actor.email ? `${actor.name} <${actor.email}>` : actor.name,
+      action,
+      documentId: refs.documentId ?? null,
+      versionId: refs.versionId ?? null,
+      valueId: refs.valueId ?? null,
+      details: details as Prisma.InputJsonValue,
+    },
+  });
+}
+
+const actorSelect = { select: { id: true, name: true, email: true } } as const;
+const reviewerInclude = { reviewer: actorSelect } as const;
 
 const documentDetailInclude = {
   versions: {
     orderBy: { versionNumber: "asc" as const },
     include: {
+      uploadedBy: actorSelect,
       values: {
         orderBy: [{ createdAt: "asc" as const }, { fieldKey: "asc" as const }],
         include: {
-          reviews: { orderBy: [{ createdAt: "asc" as const }, { id: "asc" as const }] },
+          reviews: { orderBy: [{ createdAt: "asc" as const }, { id: "asc" as const }], include: reviewerInclude },
           previousValue: {
             include: {
-              reviews: { orderBy: [{ createdAt: "asc" as const }, { id: "asc" as const }] },
+              reviews: { orderBy: [{ createdAt: "asc" as const }, { id: "asc" as const }], include: reviewerInclude },
               version: { select: { versionNumber: true } },
             },
           },
@@ -54,11 +84,11 @@ type StoredValue = StoredVersion["values"][number];
 type StoredReview = StoredValue["reviews"][number];
 
 const valueViewInclude = {
-  reviews: { orderBy: [{ createdAt: "asc" as const }, { id: "asc" as const }] },
+  reviews: { orderBy: [{ createdAt: "asc" as const }, { id: "asc" as const }], include: reviewerInclude },
   version: { select: { versionNumber: true } },
   previousValue: {
     include: {
-      reviews: { orderBy: [{ createdAt: "asc" as const }, { id: "asc" as const }] },
+      reviews: { orderBy: [{ createdAt: "asc" as const }, { id: "asc" as const }], include: reviewerInclude },
       version: { select: { versionNumber: true } },
     },
   },
@@ -80,26 +110,30 @@ export class PostgresDocumentStore implements DocumentStore {
     this.pdfDir = resolve(pdfDir);
   }
 
-  async createDocument(input: CreateDocumentInput): Promise<CreatedDocument> {
+  async createDocument(input: CreateDocumentInput, actor: Actor = SYSTEM_SEED): Promise<CreatedDocument> {
     const documentId = randomUUID();
     const versionId = randomUUID();
     const pdfPath = await this.writePdf(versionId, input.bytes);
     try {
-      await this.prisma.document.create({
-        data: {
-          id: documentId,
-          type: input.type,
-          title: input.title,
-          versions: {
-            create: {
-              id: versionId,
-              versionNumber: 1,
-              status: "queued",
-              pdfPath,
-              attemptCount: 0,
+      await this.prisma.$transaction(async (tx) => {
+        await tx.document.create({
+          data: {
+            id: documentId,
+            type: input.type,
+            title: input.title,
+            versions: {
+              create: {
+                id: versionId,
+                versionNumber: 1,
+                status: "queued",
+                pdfPath,
+                attemptCount: 0,
+                uploadedById: actor.id,
+              },
             },
           },
-        },
+        });
+        await audit(tx, actor, "document.uploaded", { documentId, versionId }, { title: input.title, type: input.type, version: 1, bytes: input.bytes.length });
       });
     } catch (error) {
       await this.removePdf(pdfPath);
@@ -122,15 +156,18 @@ export class PostgresDocumentStore implements DocumentStore {
     const versionId = randomUUID();
     const pdfPath = await this.writePdf(versionId, input.bytes);
     try {
-      await this.prisma.document.create({
-        data: {
-          id: input.id,
-          type: input.type,
-          title: input.title,
-          versions: {
-            create: { id: versionId, versionNumber: 1, status: "queued", pdfPath, attemptCount: 0 },
+      await this.prisma.$transaction(async (tx) => {
+        await tx.document.create({
+          data: {
+            id: input.id,
+            type: input.type,
+            title: input.title,
+            versions: {
+              create: { id: versionId, versionNumber: 1, status: "queued", pdfPath, attemptCount: 0 },
+            },
           },
-        },
+        });
+        await audit(tx, SYSTEM_SEED, "document.uploaded", { documentId: input.id, versionId }, { title: input.title, type: input.type, version: 1, seed: true });
       });
       return versionId;
     } catch (error) {
@@ -141,7 +178,7 @@ export class PostgresDocumentStore implements DocumentStore {
     }
   }
 
-  async addVersion(documentId: string, bytes: Buffer): Promise<AddVersionResult> {
+  async addVersion(documentId: string, bytes: Buffer, actor: Actor = SYSTEM_SEED): Promise<AddVersionResult> {
     const document = await this.prisma.document.findUnique({
       where: { id: documentId },
       select: { id: true, type: true, title: true },
@@ -151,7 +188,7 @@ export class PostgresDocumentStore implements DocumentStore {
     const versionId = randomUUID();
     const pdfPath = await this.writePdf(versionId, bytes);
     try {
-      const versionNumber = await this.insertNextVersion(documentId, versionId, pdfPath);
+      const versionNumber = await this.insertNextVersion(documentId, versionId, pdfPath, actor);
       return {
         ok: true,
         document: { id: document.id, type: document.type, title: document.title },
@@ -237,7 +274,7 @@ export class PostgresDocumentStore implements DocumentStore {
     return progressOf(current.values);
   }
 
-  async reviewValue(valueId: string, review: ReviewRequest): Promise<ReviewResult> {
+  async reviewValue(valueId: string, review: ReviewRequest, actor: Actor = SYSTEM_SEED): Promise<ReviewResult> {
     if (!isUuid(valueId)) return failure(404, "not_found", "Value not found");
     const value = await this.prisma.extractedValue.findUnique({
       where: { id: valueId },
@@ -257,20 +294,30 @@ export class PostgresDocumentStore implements DocumentStore {
     }
 
     const fields = reviewFields(review);
-    await this.prisma.review.create({
-      data: {
-        valueId: value.id,
-        decision: review.decision,
-        value: fields.value,
-        note: fields.note,
-        carriedFromReviewId: null,
-      },
+    await this.prisma.$transaction(async (tx) => {
+      const created = await tx.review.create({
+        data: {
+          valueId: value.id,
+          decision: review.decision,
+          value: fields.value,
+          note: fields.note,
+          carriedFromReviewId: null,
+          reviewerId: actor.id,
+        },
+      });
+      await audit(
+        tx,
+        actor,
+        review.decision === "approve" ? "value.approved" : "value.corrected",
+        { documentId: value.version.documentId, versionId: value.versionId, valueId: value.id },
+        { reviewId: created.id, fieldKey: value.fieldKey, extracted: value.value, corrected: fields.value, note: fields.note },
+      );
     });
 
     return { ok: true, value: await this.loadValueView(value.id) };
   }
 
-  async retry(documentId: string): Promise<RetryResult> {
+  async retry(documentId: string, actor: Actor = SYSTEM_SEED): Promise<RetryResult> {
     const document = await this.prisma.document.findUnique({
       where: { id: documentId },
       select: { id: true },
@@ -286,15 +333,24 @@ export class PostgresDocumentStore implements DocumentStore {
       return failure(409, "conflict", "Only a failed version can be retried");
     }
 
-    const updated = await this.prisma.documentVersion.updateMany({
-      where: { id: current.id, status: "failed" },
-      data: {
-        status: "queued",
-        errorMessage: null,
-        attemptCount: 0,
-        attemptId: null,
-        heartbeatAt: null,
-      },
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const result = await tx.documentVersion.updateMany({
+        where: { id: current.id, status: "failed" },
+        data: {
+          status: "queued",
+          errorMessage: null,
+          attemptCount: 0,
+          attemptId: null,
+          heartbeatAt: null,
+        },
+      });
+      if (result.count === 1) {
+        await audit(tx, actor, "extraction.retry_requested", { documentId, versionId: current.id }, {
+          version: current.versionNumber,
+          previousError: current.errorMessage,
+        });
+      }
+      return result;
     });
     if (updated.count !== 1) {
       return failure(409, "conflict", "Only a failed version can be retried");
@@ -305,6 +361,39 @@ export class PostgresDocumentStore implements DocumentStore {
       documentId,
       version: { id: current.id, number: current.versionNumber, status: "queued" },
     };
+  }
+
+  async listAudit(documentId: string): Promise<AuditEventView[] | null> {
+    const document = await this.prisma.document.findUnique({
+      where: { id: documentId },
+      include: { versions: { select: { id: true, versionNumber: true, values: { select: { id: true, fieldKey: true } } } } },
+    });
+    if (!document) return null;
+    const versionNumbers = new Map(document.versions.map((version) => [version.id, version.versionNumber]));
+    const fieldKeys = new Map(document.versions.flatMap((version) => version.values.map((value) => [value.id, value.fieldKey] as const)));
+    const events = await this.prisma.auditEvent.findMany({
+      where: { documentId },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      include: { actor: actorSelect },
+      take: 500,
+    });
+    return events.map((event) => ({
+      id: event.id,
+      action: event.action,
+      actor: event.actor ? toActor(event.actor) : { id: null, name: event.actorLabel, email: null },
+      versionNumber: event.versionId ? (versionNumbers.get(event.versionId) ?? null) : null,
+      fieldKey: event.valueId ? (fieldKeys.get(event.valueId) ?? null) : null,
+      details: (event.details ?? {}) as Record<string, unknown>,
+      createdAt: event.createdAt.toISOString(),
+    }));
+  }
+
+  private async fileSize(path: string): Promise<number | null> {
+    try {
+      return (await stat(path)).size;
+    } catch {
+      return null;
+    }
   }
 
   async listAttempts(documentId: string, versionNumber: number): Promise<AttemptView[] | null> {
@@ -429,7 +518,7 @@ export class PostgresDocumentStore implements DocumentStore {
     }
   }
 
-  private async insertNextVersion(documentId: string, versionId: string, pdfPath: string): Promise<number> {
+  private async insertNextVersion(documentId: string, versionId: string, pdfPath: string, actor: Actor): Promise<number> {
     for (let attempt = 0; attempt < 3; attempt += 1) {
       try {
         return await this.prisma.$transaction(async (tx) => {
@@ -447,8 +536,10 @@ export class PostgresDocumentStore implements DocumentStore {
               status: "queued",
               pdfPath,
               attemptCount: 0,
+              uploadedById: actor.id,
             },
           });
+          await audit(tx, actor, "version.uploaded", { documentId, versionId }, { version: versionNumber, bytes: (await this.fileSize(pdfPath)) });
           return versionNumber;
         });
       } catch (error) {
@@ -506,6 +597,7 @@ function toVersionView(version: StoredVersion, currentId: string): VersionView {
     errorMessage: version.errorMessage,
     attemptCount: version.attemptCount,
     createdAt: version.createdAt.toISOString(),
+    uploadedBy: version.uploadedBy ? toActor(version.uploadedBy) : { id: null, name: "System (seed)", email: null },
   };
 }
 
@@ -547,9 +639,16 @@ function toLinkedValue(
   };
 }
 
+const UNKNOWN_REVIEWER: ActorView = { id: null, name: "Unknown reviewer", email: null };
+
+function toActor(user: { id: string; name: string; email: string }): ActorView {
+  return { id: user.id, name: user.name, email: user.email };
+}
+
 function toReviewView(review: StoredReview): ReviewView {
   return {
     id: review.id,
+    reviewer: review.reviewer ? toActor(review.reviewer) : UNKNOWN_REVIEWER,
     decision: review.decision,
     value: review.value,
     note: review.note,

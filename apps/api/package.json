@@ -17,7 +17,8 @@
     "@lomi/contracts": "workspace:*",
     "@lomi/db": "workspace:*",
     "@lomi/queue": "workspace:*",
-    "fastify": "^5.12.8"
+    "fastify": "^5.12.8",
+    "better-auth": "1.7.28"
   },
   "devDependencies": {
     "@lomi/config": "workspace:*",

@@ -32,8 +32,19 @@ export function warningText(warning: string | null): string | null {
 export function reviewText(review: ReviewView | undefined): string {
   if (!review) return "not reviewed";
   const carried = review.carriedFromReviewId ? " (carried over)" : "";
-  if (review.decision === "approve") return `approved${carried}`;
-  return `corrected to “${review.value ?? ""}”${review.note ? ` — ${review.note}` : ""}${carried}`;
+  const by = ` by ${review.reviewer.name}`;
+  if (review.decision === "approve") return `approved${by}${carried}`;
+  return `corrected to “${review.value ?? ""}”${by}${review.note ? ` — ${review.note}` : ""}${carried}`;
+}
+
+export function timeAgo(iso: string): string {
+  const seconds = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 1000));
+  if (seconds < 45) return "just now";
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours}h ago`;
+  return new Date(iso).toLocaleDateString();
 }
 
 export type Attention = "changed" | "gap" | "pending" | "done" | "carried";
