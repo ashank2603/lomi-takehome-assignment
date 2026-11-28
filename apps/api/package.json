@@ -13,6 +13,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@fastify/multipart": "^10.1.9",
     "@lomi/contracts": "workspace:*",
     "@lomi/db": "workspace:*",
     "@lomi/queue": "workspace:*",
