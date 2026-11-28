@@ -1,6 +1,7 @@
 import type {
   ApiErrorBody,
   AuditListResponse,
+  ConfigResponse,
   AttemptListResponse,
   DocumentDetail,
   DocumentListResponse,
@@ -40,6 +41,7 @@ const json = (body: unknown): RequestInit => ({
 });
 
 export const api = {
+  config: () => call<ConfigResponse>("/config"),
   documents: () => call<DocumentListResponse>("/documents"),
   document: (id: string, version?: number) =>
     call<DocumentDetail>(version === undefined ? `/documents/${id}` : `/documents/${id}/versions/${version}`),

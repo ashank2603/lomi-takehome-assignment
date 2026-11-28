@@ -19,6 +19,7 @@ export function registerDocumentRoutes(
   app: FastifyInstance,
   store: DocumentStore,
   documentTypes: ReadonlySet<string>,
+  debugPanel: boolean,
   enqueue: (versionId: string) => Promise<void> = () => Promise.resolve(),
 ): void {
   app.post("/documents", async (request, reply) => {
@@ -70,6 +71,8 @@ export function registerDocumentRoutes(
   app.get("/me", async (request) => ({ actor: request.actor }));
 
   app.get<{ Params: { id: string; n: string } }>("/documents/:id/versions/:n/attempts", async (request, reply) => {
+    // Prompts and raw responses are debugging data; production does not serve them.
+    if (!debugPanel) return sendError(reply, 404, "not_found", "Not found");
     const versionNumber = parseVersionNumber(request.params.n);
     if (versionNumber === null) {
       return sendError(reply, 400, "invalid_request", "Version number must be a positive integer");

@@ -28,6 +28,7 @@ const auth = createAuth(prisma, {
 
 const app = buildApp({
   logger: true,
+  debugPanel: process.env.DEBUG_PANEL === undefined ? process.env.NODE_ENV !== "production" : process.env.DEBUG_PANEL === "1",
   store,
   enqueuer,
   auth: {

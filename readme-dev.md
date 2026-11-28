@@ -171,6 +171,32 @@ Worker tests use `FakeLlmClient`, so they never call a real LLM. To try the real
 - **Queue state:** `redis-cli -p 6380 keys 'bull:extraction:*'`. An empty Redis is fine; the reconciler rebuilds it from Postgres.
 - **Database:** `select status, attempt_count, error_message from document_versions;` and `select outcome, error_message from extraction_attempts order by created_at desc;`
 
+## Debug panel
+
+The **Debug: extraction attempts** panel at the bottom of each document shows every extraction attempt: the exact prompt, the raw model response, outcome, error and timing. It's the quickest way to see why a field became a gap or why an extraction failed.
+
+| Where | Default | Controlled by |
+|---|---|---|
+| Local `docker compose up` / `pnpm dev` | **on** | `DEBUG_PANEL` (unset = on unless `NODE_ENV=production`) |
+| Production (`docker-compose.prod.yml`) | **off** | `DEBUG_PANEL=1` opts in |
+
+**Turning it on for a deployed box** (e.g. to look at a real extraction):
+
+```sh
+ssh ubuntu@<ip>
+cd ~/app && echo DEBUG_PANEL=1 >> .env
+docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d api   # restart the API only
+```
+
+Note that `deploy/push.sh` rewrites the box's `.env` from your local one, so a redeploy turns it off again. To keep it on across deploys, add `DEBUG_PANEL=1` to your local `.env` before running `deploy/push.sh`. Remove the line and restart the API to turn it off again. Leave it off on anything that real users can sign in to, because prompts contain full document text.
+
+How it works: the API reads `DEBUG_PANEL` at startup. When it's off, `GET /documents/:id/versions/:n/attempts` returns 404, and the UI (which reads `GET /config`) doesn't render the panel. Nothing is rebuilt, and attempts are always stored in Postgres, so you can also query `extraction_attempts` directly:
+
+```sql
+select attempt_number, outcome, error_message, model, created_at
+from extraction_attempts where version_id = '<version uuid>' order by attempt_number;
+```
+
 ## Auth notes
 
 - The API mounts Better Auth at `/auth/*` with a raw-body parser; the web proxy maps `/api/auth/*` to it and forwards `cookie`/`set-cookie`, `origin` and `user-agent`.

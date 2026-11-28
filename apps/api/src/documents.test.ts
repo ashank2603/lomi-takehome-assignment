@@ -97,6 +97,19 @@ describe("document endpoints", () => {
     await expect(prisma.$executeRawUnsafe("DELETE FROM audit_events")).rejects.toThrow(/append-only/);
   });
 
+  it("does not serve extraction attempts when the debug panel is off", async () => {
+    const created = await useApp().inject({
+      method: "POST",
+      url: "/documents",
+      ...form({ fields: { type: "invoice" }, file: { filename: "invoice.pdf", bytes: pdf } }),
+    });
+    const id = created.json<UploadResponse>().document.id;
+    expect((await app?.inject({ method: "GET", url: `/documents/${id}/versions/1/attempts` }))?.statusCode).toBe(200);
+    await app?.close();
+    app = buildApp({ store, debugPanel: false });
+    expect((await app.inject({ method: "GET", url: `/documents/${id}/versions/1/attempts` })).statusCode).toBe(404);
+  });
+
   it("enqueues each committed upload and new version by version id", async () => {
     const enqueuer = recordingEnqueuer();
     const api = useApp({ enqueuer });

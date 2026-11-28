@@ -23,6 +23,11 @@ export interface BuildAppOptions {
   /** Reports whether Postgres and Redis answer. Without it /health only proves the process is up. */
   checkDependencies?: () => Promise<Record<string, boolean>>;
   /**
+   * Serve extraction attempts (prompts, raw model responses). Off in production:
+   * they are for debugging and can contain whole documents. Default: on.
+   */
+  debugPanel?: boolean;
+  /**
    * Authentication. Without it every request acts as an anonymous actor (unit
    * tests); with it, document and value routes return 401 without a session.
    */
@@ -64,6 +69,9 @@ export function buildApp(options?: BuildAppOptions): FastifyInstance {
     ok: true,
     service: packageId,
   }));
+
+  const debugPanel = options?.debugPanel ?? true;
+  app.get("/config", async () => ({ debugPanel }));
 
   app.get("/document-types", async () => ({
     types: Object.entries(fieldSpecs).map(([type, fields]) => ({ type, fields })),
@@ -131,7 +139,7 @@ export function buildApp(options?: BuildAppOptions): FastifyInstance {
         }
         request.actor = actor;
       });
-      registerDocumentRoutes(scope, store, documentTypes, async (versionId) => {
+      registerDocumentRoutes(scope, store, documentTypes, debugPanel, async (versionId) => {
       if (!enqueuer) return;
       try {
         await enqueuer.enqueue(versionId);

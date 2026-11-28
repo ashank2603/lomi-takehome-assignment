@@ -15,6 +15,9 @@ services:
     ports: !reset []
     restart: unless-stopped
     environment:
+      # Prompts and raw model responses are debugging data: off by default here.
+      # Opt in deliberately with DEBUG_PANEL=1 in the box's .env (see readme-dev.md).
+      DEBUG_PANEL: ${DEBUG_PANEL:-0}
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?set BETTER_AUTH_SECRET in .env (deploy/push.sh generates one)}
       BETTER_AUTH_URL: ${BETTER_AUTH_URL:?set BETTER_AUTH_URL to the public URL, e.g. http://<elastic-ip>}
   worker:

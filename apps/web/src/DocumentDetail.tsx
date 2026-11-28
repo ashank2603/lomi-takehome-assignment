@@ -29,6 +29,7 @@ export function DocumentDetailPage({ id, version }: { id: string; version: numbe
     refetchInterval: (query) => pollWhile(query.state.data?.versions.some((v) => inFlight(v.status)) ?? false),
   });
   const [selected, setSelected] = useState<string | null>(null);
+  const config = useQuery({ queryKey: ["config"], queryFn: api.config, staleTime: Infinity });
 
   if (detail.isLoading) {
     return (
@@ -96,7 +97,7 @@ export function DocumentDetailPage({ id, version }: { id: string; version: numbe
         documentId={doc.id}
         refreshKey={`${doc.versions.map((v) => `${v.number}:${v.status}`).join(",")}:${doc.values.reduce((n, value) => n + value.reviews.length, 0)}`}
       />
-      <Attempts documentId={doc.id} version={doc.version.number} status={doc.version.status} />
+      {config.data?.debugPanel && <Attempts documentId={doc.id} version={doc.version.number} status={doc.version.status} />}
     </div>
   );
 }

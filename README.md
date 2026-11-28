@@ -20,7 +20,7 @@ Open **http://localhost:3000** and sign in as `user1@lomilabs.ai` / `lomi@123` (
 3. Back on the list, click **Upload new version** on the invoice and choose `fixtures/documents/invoice-001.v2.pdf`.
 4. When v2 finishes extracting, exactly two values need review: **due date** and **total**. Each shows "Previously in v1" with the old value and its review. The other three are **carried over**, including the correction. The version selector still opens v1, read-only, with its reviews.
 5. The **Activity** panel lists who uploaded, reviewed and retried, and what the worker did, newest first. Sign out, sign in as `user2`, and upload v2: carried-over values still say "approved by User One".
-6. Open **Debug: extraction attempts** at the bottom of a document to see each attempt's prompt, raw model response, outcome and timing.
+6. Open **Debug: extraction attempts** at the bottom of a document to see each attempt's prompt, raw model response, outcome and timing. It is on locally and **off by default in production**, where the API refuses `/attempts` (404) and the UI hides the panel. The dev team can opt in on a deployed box with `DEBUG_PANEL=1` (see [readme-dev.md](readme-dev.md#debug-panel)). Prompts and responses are stored in Postgres either way.
 
 **Breaking it on purpose**
 

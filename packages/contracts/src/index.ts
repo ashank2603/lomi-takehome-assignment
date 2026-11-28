@@ -190,3 +190,8 @@ export interface AuditEventView {
 export interface AuditListResponse {
   events: AuditEventView[];
 }
+
+export interface ConfigResponse {
+  /** Whether extraction attempts (prompts, raw responses) are shown. Off in production. */
+  debugPanel: boolean;
+}

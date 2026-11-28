@@ -32,4 +32,13 @@ describe("base endpoints", () => {
     });
     await app.close();
   });
+
+  it("GET /config reports whether the debug panel is enabled", async () => {
+    const on = buildApp();
+    expect((await on.inject({ method: "GET", url: "/config" })).json()).toEqual({ debugPanel: true });
+    await on.close();
+    const off = buildApp({ debugPanel: false });
+    expect((await off.inject({ method: "GET", url: "/config" })).json()).toEqual({ debugPanel: false });
+    await off.close();
+  });
 });
