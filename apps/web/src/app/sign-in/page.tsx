@@ -9,6 +9,7 @@ import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle }
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { authClient } from "@/lib/auth-client";
+import { ThemeToggle } from "@/theme-toggle";
 
 export default function SignInPage() {
   const router = useRouter();
@@ -34,7 +35,8 @@ export default function SignInPage() {
   };
 
   return (
-    <main className="flex min-h-svh items-center justify-center bg-muted/40 p-4">
+    <main className="relative flex min-h-svh items-center justify-center bg-muted/40 p-4">
+      <ThemeToggle className="absolute top-4 right-4" />
       <Card className="w-full max-w-sm">
         <CardHeader>
           <div className="mb-2 flex size-9 items-center justify-center rounded-xl bg-primary text-primary-foreground">

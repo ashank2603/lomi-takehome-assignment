@@ -42,8 +42,8 @@ export function OverviewPage() {
       </div>
 
       <div className="grid gap-3 sm:grid-cols-3">
-        <Stat icon={<ListChecks />} label="Values to review" value={toReview} tone={toReview > 0 ? "text-amber-700" : ""} />
-        <Stat icon={<FileClock />} label="Extracting" value={extracting} tone={extracting > 0 ? "text-sky-700" : ""} />
+        <Stat icon={<ListChecks />} label="Values to review" value={toReview} tone={toReview > 0 ? "text-amber-700 dark:text-amber-400" : ""} />
+        <Stat icon={<FileClock />} label="Extracting" value={extracting} tone={extracting > 0 ? "text-sky-700 dark:text-sky-400" : ""} />
         <Stat icon={<AlertCircle />} label="Failed" value={failed} tone={failed > 0 ? "text-destructive" : ""} />
       </div>
 
@@ -90,7 +90,7 @@ export function OverviewPage() {
                       {doc.status === "extracted" && total > 0 ? (
                         <div className="grid gap-1">
                           <Progress value={(done / total) * 100} />
-                          <span className={doc.progress.pending > 0 ? "text-xs font-medium text-amber-700" : "text-xs text-emerald-700"}>
+                          <span className={doc.progress.pending > 0 ? "text-xs font-medium text-amber-700 dark:text-amber-400" : "text-xs text-emerald-700 dark:text-emerald-400"}>
                             {doc.progress.pending > 0 ? `${doc.progress.pending} to review` : "All reviewed"}
                             {doc.progress.carriedOver > 0 && <span className="text-muted-foreground"> · {doc.progress.carriedOver} carried over</span>}
                           </span>

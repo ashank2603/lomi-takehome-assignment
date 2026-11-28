@@ -247,9 +247,9 @@ function Attempts({ documentId, version, status }: { documentId: string; version
                   <Badge
                     className={
                       attempt.outcome === "succeeded"
-                        ? "bg-emerald-500/10 text-emerald-700"
+                        ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
                         : attempt.outcome === "running"
-                          ? "bg-sky-500/10 text-sky-700"
+                          ? "bg-sky-500/10 text-sky-700 dark:text-sky-400"
                           : "bg-destructive/10 text-destructive"
                     }
                   >

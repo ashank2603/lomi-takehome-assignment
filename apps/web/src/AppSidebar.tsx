@@ -69,7 +69,7 @@ export function AppSidebar({ route }: { route: Route }) {
                   <LayoutDashboard />
                   <span>Overview</span>
                 </SidebarMenuButton>
-                {toReview > 0 && <SidebarMenuBadge className="text-amber-700">{toReview}</SidebarMenuBadge>}
+                {toReview > 0 && <SidebarMenuBadge className="text-amber-700 dark:text-amber-400">{toReview}</SidebarMenuBadge>}
               </SidebarMenuItem>
             </SidebarMenu>
           </SidebarGroupContent>
@@ -105,7 +105,7 @@ export function AppSidebar({ route }: { route: Route }) {
                           <DocumentStateIcon status={doc.status} pending={pending} />
                           <span>{doc.title}</span>
                         </SidebarMenuButton>
-                        {pending > 0 && <SidebarMenuBadge className="text-amber-700">{pending}</SidebarMenuBadge>}
+                        {pending > 0 && <SidebarMenuBadge className="text-amber-700 dark:text-amber-400">{pending}</SidebarMenuBadge>}
                       </SidebarMenuItem>
                     );
                   })}

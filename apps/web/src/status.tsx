@@ -25,10 +25,10 @@ export function StatusBadge({ status, className }: { status: VersionStatus; clas
 /** Small icon for the sidebar: what this document needs from the reviewer. */
 export function DocumentStateIcon({ status, pending }: { status: VersionStatus; pending: number }) {
   if (status === "failed") return <CircleAlert className="text-destructive" />;
-  if (status === "queued") return <CircleDashed className="text-sky-600" />;
-  if (status === "extracting") return <Loader2 className="animate-spin text-sky-600" />;
-  if (pending > 0) return <CircleDot className="text-amber-600" />;
-  return <CircleCheck className="text-emerald-600" />;
+  if (status === "queued") return <CircleDashed className="text-sky-600 dark:text-sky-400" />;
+  if (status === "extracting") return <Loader2 className="animate-spin text-sky-600 dark:text-sky-400" />;
+  if (pending > 0) return <CircleDot className="text-amber-600 dark:text-amber-400" />;
+  return <CircleCheck className="text-emerald-600 dark:text-emerald-400" />;
 }
 
 export const ATTENTION: Record<Attention, { label: string; badge: string; border: string }> = {
