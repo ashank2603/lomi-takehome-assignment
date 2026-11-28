@@ -9,7 +9,8 @@
     "start": "node dist/index.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "eslint src",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run",
+    "dev": "tsx watch src/index.ts"
   },
   "dependencies": {
     "@lomi/core": "workspace:*",
@@ -22,6 +23,7 @@
     "@types/node": "^26.6.11",
     "eslint": "catalog:",
     "typescript": "catalog:",
-    "vitest": "catalog:"
+    "vitest": "catalog:",
+    "tsx": "^4.23.15"
   }
 }

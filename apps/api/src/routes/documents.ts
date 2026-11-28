@@ -61,6 +61,16 @@ export function registerDocumentRoutes(
 
   app.get("/documents", async () => ({ documents: await store.listDocuments() }));
 
+  app.get<{ Params: { id: string; n: string } }>("/documents/:id/versions/:n/attempts", async (request, reply) => {
+    const versionNumber = parseVersionNumber(request.params.n);
+    if (versionNumber === null) {
+      return sendError(reply, 400, "invalid_request", "Version number must be a positive integer");
+    }
+    const attempts = await store.listAttempts(request.params.id, versionNumber);
+    if (!attempts) return sendError(reply, 404, "not_found", "Version not found");
+    return { attempts };
+  });
+
   app.get<{ Params: { id: string } }>("/documents/:id", async (request, reply) => {
     const result = await store.getDocument(request.params.id);
     if (result === "missing_document") return sendError(reply, 404, "not_found", "Document not found");

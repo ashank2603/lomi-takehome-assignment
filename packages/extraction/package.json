@@ -17,12 +17,16 @@
     "test": "vitest run --passWithNoTests"
   },
   "dependencies": {
-    "@lomi/core": "workspace:*"
+    "@lomi/core": "workspace:*",
+    "openai": "^6.9.0",
+    "unpdf": "^1.4.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@lomi/config": "workspace:*",
     "eslint": "catalog:",
     "typescript": "catalog:",
-    "vitest": "catalog:"
+    "vitest": "catalog:",
+    "@types/node": "^26.6.11"
   }
 }

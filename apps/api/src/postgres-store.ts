@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type {
+  AttemptView,
   DocumentDetail,
   DocumentListItem,
   LinkedValueView,
@@ -306,8 +307,28 @@ export class PostgresDocumentStore implements DocumentStore {
     };
   }
 
+  async listAttempts(documentId: string, versionNumber: number): Promise<AttemptView[] | null> {
+    const version = await this.prisma.documentVersion.findUnique({
+      where: { documentId_versionNumber: { documentId, versionNumber } },
+      include: { attempts: { orderBy: [{ attemptNumber: "asc" }, { createdAt: "asc" }] } },
+    });
+    if (!version) return null;
+    return version.attempts.map((attempt) => ({
+      id: attempt.id,
+      attemptNumber: attempt.attemptNumber,
+      model: attempt.model,
+      outcome: attempt.outcome,
+      errorMessage: attempt.errorMessage,
+      prompt: attempt.prompt,
+      rawResponse: attempt.rawResponse,
+      createdAt: attempt.createdAt.toISOString(),
+      finishedAt: attempt.finishedAt?.toISOString() ?? null,
+    }));
+  }
+
   /**
-   * Test and worker seam for a finished extraction. Existing value rows are left
+   * Test seam only: writes a finished extraction without the worker's fencing.
+   * The worker commits through its own fenced transaction. Existing value rows are left
    * untouched (`ON CONFLICT DO NOTHING`). The table also rejects updates.
    */
   async saveExtraction(versionId: string, parsedText: string, fields: ExtractionValueInput[]): Promise<void> {
@@ -503,6 +524,8 @@ function toLinkedValue(
     value: string | null;
     gapReason: string | null;
     evidence: string | null;
+    evidenceStart: number | null;
+    evidenceEnd: number | null;
     warning: string | null;
     reviews: readonly StoredReview[];
   },
@@ -515,6 +538,8 @@ function toLinkedValue(
     value: value.value,
     gapReason: value.gapReason,
     evidence: value.evidence,
+    evidenceStart: value.evidenceStart,
+    evidenceEnd: value.evidenceEnd,
     warning: value.warning,
     reviewState: derivedReviewState(value.reviews),
     trustedValue: trustedValue(value.value, value.reviews),

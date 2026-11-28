@@ -1,7 +1,7 @@
 import multipart from "@fastify/multipart";
 import Fastify, { type FastifyInstance } from "fastify";
 import type { ExtractEnqueuer } from "@lomi/queue";
-import { documentTypesFrom, loadExpectedFields } from "./expected-fields.js";
+import { documentTypesFrom, loadExpectedFields, type FieldSpec } from "./expected-fields.js";
 import { registerErrorHandler } from "./http-error.js";
 import { registerDocumentRoutes } from "./routes/documents.js";
 import type { DocumentStore } from "./store.js";
@@ -14,6 +14,7 @@ export interface BuildAppOptions {
   logger?: boolean;
   store?: DocumentStore;
   documentTypes?: ReadonlySet<string>;
+  fieldSpecs?: Record<string, FieldSpec[]>;
   maxUploadBytes?: number;
   /** Hands committed versions to the queue. Defaults to a no-op; the reconciler covers gaps. */
   enqueuer?: ExtractEnqueuer;
@@ -27,7 +28,8 @@ export function buildApp(options?: BuildAppOptions): FastifyInstance {
     logger: options?.logger ?? false,
     bodyLimit: maxUploadBytes + 1024 * 1024,
   });
-  const documentTypes = options?.documentTypes ?? documentTypesFrom(loadExpectedFields());
+  const fieldSpecs = options?.fieldSpecs ?? loadExpectedFields();
+  const documentTypes = options?.documentTypes ?? documentTypesFrom(fieldSpecs);
 
   registerErrorHandler(app);
   app.register(multipart, {
@@ -43,6 +45,10 @@ export function buildApp(options?: BuildAppOptions): FastifyInstance {
   app.get("/", async () => ({
     ok: true,
     service: packageId,
+  }));
+
+  app.get("/document-types", async () => ({
+    types: Object.entries(fieldSpecs).map(([type, fields]) => ({ type, fields })),
   }));
 
   const checkDependencies = options?.checkDependencies;

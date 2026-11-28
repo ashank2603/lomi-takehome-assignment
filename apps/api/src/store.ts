@@ -1,4 +1,5 @@
 import type {
+  AttemptView,
   DocumentDetail,
   DocumentListItem,
   ProgressCounts,
@@ -79,4 +80,5 @@ export interface DocumentStore {
   getProgress(documentId: string): Promise<ProgressCounts | null>;
   reviewValue(valueId: string, review: ReviewRequest): Promise<ReviewResult>;
   retry(documentId: string): Promise<RetryResult>;
+  listAttempts(documentId: string, versionNumber: number): Promise<AttemptView[] | null>;
 }

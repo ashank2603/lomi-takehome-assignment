@@ -54,6 +54,9 @@ export interface LinkedValueView {
   value: string | null;
   gapReason: string | null;
   evidence: string | null;
+  /** [start, end) of the quote in this version's parsedText; null for gaps. */
+  evidenceStart: number | null;
+  evidenceEnd: number | null;
   warning: string | null;
   reviewState: ReviewState;
   trustedValue: string | null;
@@ -130,4 +133,24 @@ export interface RetryResponse {
 
 export interface ReviewResponse {
   value: ValueView;
+}
+
+export interface AttemptView {
+  id: string;
+  attemptNumber: number;
+  model: string | null;
+  outcome: "running" | "succeeded" | "failed" | "fenced_out" | "abandoned";
+  errorMessage: string | null;
+  prompt: string | null;
+  rawResponse: string | null;
+  createdAt: string;
+  finishedAt: string | null;
+}
+
+export interface AttemptListResponse {
+  attempts: AttemptView[];
+}
+
+export interface DocumentTypesResponse {
+  types: { type: string; fields: { field: string; type: string }[] }[];
 }

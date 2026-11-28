@@ -12,3 +12,6 @@ coverage
 .vercel
 *.log
 data
+infra/terraform/.terraform/
+infra/terraform/*.tfstate*
+infra/terraform/.terraform.lock.hcl

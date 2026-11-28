@@ -1,102 +1,170 @@
 # Developer guide
 
-This file describes the repo as it stands: a pnpm + Turborepo skeleton, plus a Fastify process in `@lomi/api` with a base health route. The worker, review UI, database, and Docker Compose stack are not built yet. `README.md` is the assignment brief.
+A practical map of the codebase for people working in it. For the *why* (architecture, schema decisions, failure handling, open decisions) read [README.md](README.md) first. The original brief is in [docs/ASSIGNMENT.md](docs/ASSIGNMENT.md).
 
 ## Requirements
 
-- Node.js 22 or newer
-- pnpm 12.23.0 (`packageManager` in the root `package.json`)
-
-Enable Corepack if `pnpm` is not already that version:
-
-```sh
-corepack enable
-corepack prepare pnpm@12.23.0 --activate
-```
+- Node.js 22+
+- pnpm 12.23.0 (pinned in `packageManager`): `corepack enable && corepack prepare pnpm@12.23.0 --activate`
+- Docker with Compose v2.24+ (the prod overlay uses `!reset`)
 
 ## Setup
 
-From the repo root:
-
 ```sh
 pnpm install
+cp .env.example .env     # add GROQ_API_KEY; leave it empty to use the fake extractor
 ```
 
-`pnpm-workspace.yaml` allows the `esbuild` install script, which Vitest needs. A fresh install should finish without an extra approval prompt.
+`pnpm-workspace.yaml` lists which packages may run install scripts (`allowBuilds`). pnpm 12 fails the install on any unlisted one. If you add a dependency with a postinstall step, add it there as `true`, or as `false` if it's optional (as with `msgpackr-extract`).
 
-Environment variables are not read by anything yet. `.env.example` lists what later stages will use (`DATABASE_URL`, `REDIS_URL`, `LLM_PROVIDER`, API keys, basic auth for EC2).
+## Running
 
-## Run the pipeline
+**Everything in Docker** (closest to production):
 
 ```sh
-pnpm build
-pnpm typecheck
-pnpm lint
-pnpm test
+docker compose up --build
 ```
 
-Or all four through Turbo:
+| Service | Host port | Notes |
+|---|---|---|
+| web | 3000 | UI + `/api` proxy |
+| api | 3001 | Fastify. Runs migrations and seeds fixtures on boot |
+| postgres | **5433** | `psql postgres://lomi:lomi@localhost:5433/lomi` |
+| redis | **6380** | `redis-cli -p 6380` |
+| worker | — | no port |
+
+Postgres and Redis use non-default host ports so they don't clash with local installs. Inside Compose, services use `postgres:5432` and `redis:6379`.
+
+**Apps on the host, stores in Docker** (fast reload):
 
 ```sh
-pnpm turbo build typecheck lint test
+docker compose up -d postgres redis
+pnpm --filter @lomi/db db:migrate                     # uses DATABASE_URL from .env
+pnpm --filter @lomi/api dev                           # :3001, seeds on boot
+pnpm --filter @lomi/worker dev
+pnpm --filter @lomi/web dev                           # :3000, Vite proxies /api → :3001
 ```
 
-What each script does today:
+The apps read `process.env`; export the `.env` values in your shell (or use `dotenv`) when running them outside Compose. `SEED_FIXTURES=0` skips the seed.
 
-| Script | Behavior |
-| --- | --- |
-| `build` | `tsc` for every package that has source. Outputs go to that package's `dist/`. |
-| `typecheck` | `tsc --noEmit`. Depends on dependencies being built first. |
-| `lint` | ESLint on each package's `src/`. Config is the root `eslint.config.js`. |
-| `test` | Vitest. `@lomi/api` checks `GET /` and `GET /health`. Other packages still pass with no test files. |
-| `dev` | `turbo dev`. Starts `@lomi/api` on port 3001. |
+## Scripts
 
-Run the API:
+All of these run through Turborepo from the root, or per package with `pnpm --filter <name> <script>`.
 
-```sh
-pnpm --filter @lomi/api dev
-```
+| Script | What it does |
+|---|---|
+| `pnpm build` | `tsc` per package; `@lomi/db` runs `prisma generate` first; `@lomi/web` runs `vite build` + compiles its server |
+| `pnpm typecheck` | `tsc --noEmit` against built dependencies |
+| `pnpm lint` | ESLint (root `eslint.config.js`) on each package's `src/` |
+| `pnpm test` | Vitest. Packages that need Postgres start an embedded one; no services required |
+| `pnpm dev` | All dev servers |
 
-Then open `http://localhost:3001/` or `http://localhost:3001/health`. Both return JSON naming `@lomi/api`. Override the bind address with `PORT` and `HOST`. `pnpm --filter @lomi/api test` hits those routes without leaving the server running.
+Run everything before pushing: `pnpm turbo build typecheck lint test`.
 
-Run one package:
+## Where things live
 
-```sh
-pnpm --filter @lomi/core test
-pnpm --filter @lomi/api build
-```
+### `packages/core`: pure rules, no I/O
+| File | Contents |
+|---|---|
+| `normalize.ts` | `normalizeWithMap`: the definition of "verbatim", with an index map back to the raw text |
+| `evidence.ts` | `validateEvidence` (quote must be in the text; returns raw offsets), `valueWarning` (money/number/date-aware plausibility), `parseDate`, `parseNumber` |
+| `carry-over.ts` | `decideCarryOver`: old quote present in new text **and** same value → carry the latest review |
+| `review-state.ts` | `deriveReviewState`, `trustedValue`, `computeProgress` |
+| `reconcile.ts` | `extractionTiming` (heartbeat 10s, stale 45s, LLM timeout 30s, reconcile 15s, 3 attempts), `decideStaleExtraction` |
+| `test-fixtures.ts` | Parsed text of invoice v1/v2, used by the carry-over acceptance test |
 
-## Layout
+### `packages/extraction`: PDF and LLM
+| File | Contents |
+|---|---|
+| `pdf.ts` | `parsePdfText` (unpdf). Fails on PDFs with no text layer |
+| `fields.ts` | `loadFieldSpecs` reads `fixtures/expected-fields.json` |
+| `prompt.ts` | Prompt rules, strict JSON schema (every property required, nullable via type arrays), zod output schema |
+| `client.ts` | `OpenAICompatibleClient` (Groq or OpenAI), `LlmResponseError` (keeps prompt + raw text) |
+| `fake-client.ts` | Deterministic label-pattern extractor; options to fail, hallucinate, return garbage, or delay |
+| `validate.ts` | `validateExtraction`: model output → values/gaps/warnings with offsets |
+| `env.ts` | `createLlmClientFromEnv`: picks the client from `LLM_PROVIDER`; missing key → fake + warning |
 
-```
-apps/
-  api/                 Fastify HTTP API. GET / and GET /health are live.
-  worker/              Queue consumer and Postgres reconciler.
-  web/                 Review UI. Framework not chosen yet.
-packages/
-  config/              Shared tsconfig (@lomi/config/tsconfig.base.json).
-  core/                Pure domain logic. No I/O.
-  contracts/           HTTP types shared by the API and the web app.
-  db/                  Postgres schema, migrations, and client.
-  extraction/          PDF parsing and the LLM client. Depends on core.
-  queue/               BullMQ connection and the extract-job contract.
-docker/                Image builds. Empty.
-deploy/                EC2 push script. Empty.
-infra/terraform/       EC2 Terraform. Empty.
-fixtures/              Sample PDFs, documents.json, expected-fields.json.
-```
+### `packages/db`
+- `prisma/schema.prisma` and `prisma/migrations/`. Migrations are committed SQL; `extracted_values` has a trigger that rejects UPDATE.
+- `src/index.ts`: `createPrismaClient`.
+- `src/testing.ts`: `startTestDatabase()` for tests (embedded Postgres on a free port, migrations applied).
 
-Dependency direction:
+### `packages/queue`
+The only place that calls `queue.add`. Job id `extract-{versionId}` (BullMQ rejects `:`), `attempts: 1`, `removeOnComplete/removeOnFail: true`. Also has `createExtractWorker`, `isQueueReachable`, and `recordingEnqueuer` for tests.
 
-- `apps/api` → `contracts`, `db`, `queue`
-- `apps/worker` → `core`, `db`, `extraction`, `queue`
-- `apps/web` → `contracts`
-- `packages/extraction` → `core`
+### `packages/contracts`
+zod request schemas and response types. Change a response shape here first, then fix the API and the UI until both typecheck.
 
-`fixtures/` is the assignment data. Nothing loads it yet.
+### `apps/api`
+| File | Contents |
+|---|---|
+| `src/index.ts` | Wiring: Prisma, BullMQ enqueuer, seed, health checks |
+| `src/app.ts` | `buildApp()`: injectable store, enqueuer, dependency checks (tests use `app.inject`) |
+| `src/routes/documents.ts` | All document/value routes, multipart parsing, PDF magic-byte check |
+| `src/postgres-store.ts` | Reads and writes for the API: uploads, version numbering, 409 rules, review writes, view mapping |
+| `src/seed.ts` | Idempotent seed of fixture v1 |
 
-## What is not running
+### `apps/worker`
+| File | Contents |
+|---|---|
+| `src/extract-version.ts` | One attempt: claim → heartbeat → parse → LLM → validate → fenced commit with carry-over; failure path |
+| `src/reconcile.ts` | Stale leases → queued/failed; re-enqueue queued rows |
+| `src/index.ts` | BullMQ worker, reconcile loop, shutdown |
 
-- No `docker compose` file, so Postgres, Redis, and the apps do not start together.
-- No migrations or seed. The API does not talk to a database yet.
-- `@lomi/api` listens on port 3001. The other packages still only export a `packageId`.
+### `apps/web`
+| File | Contents |
+|---|---|
+| `src/api.ts` | Typed fetchers, polling helper |
+| `src/DocumentList.tsx` | List, upload form |
+| `src/DocumentDetail.tsx` | Detail page, version picker, attempts drawer |
+| `src/ValueCard.tsx` | One value: quote, approve/correct, previous value |
+| `src/DocumentText.tsx` | Parsed text with evidence highlights |
+| `src/format.ts` | Labels for gaps and warnings, attention ordering |
+| `src/server.ts` | Production server: static files + `/api` proxy (`API_URL` read at runtime) |
+
+Routing is hash-based (`#/documents/:id`, `#/documents/:id/v/:n`).
+
+## Request flow in one paragraph
+
+`POST /documents` writes the PDF to `PDF_STORAGE_DIR`, inserts a `queued` version, then enqueues `extract-{versionId}`. The worker claims it with a fresh `attempt_id`, stores `parsed_text` once, calls the LLM, validates every quote against that text, and commits values plus carried reviews in one transaction. That transaction only succeeds if `attempt_id` is still its own. The UI polls while anything is `queued` or `extracting`. Reviews are appended with `POST /values/:id/review`.
+
+## Tests
+
+| Where | Needs | Covers |
+|---|---|---|
+| `packages/core/src/core.test.ts` | nothing | normalization, evidence, warnings, carry-over (incl. fixture acceptance), review state, stale decisions |
+| `packages/extraction/src/extraction.test.ts` | nothing | real PDF parsing, gaps, hallucinated quotes, schema, client selection |
+| `packages/queue/src/index.test.ts` | nothing | job id and options contract |
+| `apps/api/src/*.test.ts` | embedded Postgres | routes, 409 rules, enqueue behavior, insert-only values, seed |
+| `apps/worker/src/worker.test.ts` | embedded Postgres | double run, stale worker fenced out, crash recovery, flush recovery, failure → retry, malformed JSON, corrupt PDF, carry-over on invoice v2, v2 during v1 |
+
+Run one file: `pnpm --filter @lomi/worker exec vitest run src/worker.test.ts`.
+
+Worker tests use `FakeLlmClient`, so they never call a real LLM. To try the real model, set `GROQ_API_KEY` and upload through the UI.
+
+## Common tasks
+
+**Add a document type.** Add its fields to `fixtures/expected-fields.json` (types: `string`, `date`, `money`, `number`, `percent`). The API's type list, the upload form, the prompt and the JSON schema all read from it. Optionally add patterns to `fake-client.ts` so offline runs extract something.
+
+**Change the schema.** Edit `schema.prisma`, then `pnpm --filter @lomi/db exec prisma migrate dev --name <change>` against the Compose Postgres. Commit the generated SQL. Values and reviews are insert-only by design; don't add update paths.
+
+**Change timings.** All lease and retry numbers are in `packages/core/src/reconcile.ts`. Keep the LLM timeout below the stale threshold.
+
+**Switch LLM provider.** `.env`: `LLM_PROVIDER=openai`, `OPENAI_API_KEY`, `LLM_MODEL=gpt-4o-mini`. `fake` forces the fake extractor.
+
+## Debugging
+
+- **A document stuck in `extracting`?** It shouldn't stay there more than about 45s after its worker dies. Check `docker compose logs worker` for `reconciled stale extractions`.
+- **Why did a field become a gap?** Open "Debug: extraction attempts" on the document. It shows the exact prompt and raw model JSON. `evidence_not_found` means the model's quote isn't in the parsed text.
+- **Queue state:** `redis-cli -p 6380 keys 'bull:extraction:*'`. An empty Redis is fine; the reconciler rebuilds it from Postgres.
+- **Database:** `select status, attempt_count, error_message from document_versions;` and `select outcome, error_message from extraction_attempts order by created_at desc;`
+
+## Gotchas
+
+- Timestamps are `TIMESTAMP` without a time zone; a migration pins the database to UTC. Do time comparisons in SQL (`now() - heartbeat_at`), not against JS clocks.
+- `prisma generate` downloads engine binaries; a sandbox without network to `binaries.prisma.sh` can't build `@lomi/db`.
+- `apps/web/dist/` may contain stale files from the earlier `tsc`-only build; `vite build` writes the UI to `dist/public`.
+
+## Deploy
+
+See "Deploy (EC2)" in the README. In short: `terraform apply` in `infra/terraform`, then `deploy/push.sh <ip>`. Production adds Caddy with basic auth (`docker-compose.prod.yml`, `deploy/Caddyfile`) and publishes only port 80.

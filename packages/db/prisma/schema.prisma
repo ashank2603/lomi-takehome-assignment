@@ -97,6 +97,9 @@ model ExtractedValue {
   value           String?
   gapReason       String?  @map("gap_reason")
   evidence        String?  @db.Text
+  /// [start, end) of the verified quote in the version's parsed text.
+  evidenceStart   Int?     @map("evidence_start")
+  evidenceEnd     Int?     @map("evidence_end")
   /// Set when the quote is in the parsed text and the value does not appear in that quote.
   warning         String?
   previousValueId String?  @map("previous_value_id") @db.Uuid

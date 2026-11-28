@@ -1,4 +1,4 @@
-import { Queue, type ConnectionOptions } from "bullmq";
+import { Queue, Worker, type ConnectionOptions } from "bullmq";
 
 export const packageId = "@lomi/queue" as const;
 
@@ -104,4 +104,23 @@ export function recordingEnqueuer(): ExtractEnqueuer & { enqueued: string[] } {
       return Promise.resolve();
     },
   };
+}
+
+/**
+ * Consumer side of the contract. The handler must not throw for an extraction
+ * failure: that outcome is written to Postgres as status 'failed'. A throw here
+ * only means the job is dropped; the reconciler will find the row again.
+ */
+export function createExtractWorker(
+  redisUrl: string,
+  handler: (payload: ExtractJobPayload) => Promise<void>,
+  concurrency = 2,
+): Worker<ExtractJobPayload, void, typeof EXTRACT_JOB> {
+  return new Worker<ExtractJobPayload, void, typeof EXTRACT_JOB>(
+    EXTRACT_QUEUE,
+    async (job) => {
+      await handler(job.data);
+    },
+    { connection: redisConnection(redisUrl), concurrency },
+  );
 }
