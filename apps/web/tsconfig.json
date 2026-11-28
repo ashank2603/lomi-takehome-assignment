@@ -1,6 +1,7 @@
 {
   "extends": "@lomi/config/tsconfig.base.json",
   "compilerOptions": {
+    "target": "ES2022",
     "module": "ESNext",
     "moduleResolution": "Bundler",
     "lib": [
@@ -8,19 +9,32 @@
       "DOM",
       "DOM.Iterable"
     ],
-    "jsx": "react-jsx",
+    "jsx": "preserve",
     "noEmit": true,
+    "allowJs": false,
+    "incremental": true,
     "declaration": false,
     "declarationMap": false,
-    "types": [
-      "vite/client"
+    "exactOptionalPropertyTypes": false,
+    "baseUrl": ".",
+    "paths": {
+      "@/*": [
+        "./src/*"
+      ]
+    },
+    "plugins": [
+      {
+        "name": "next"
+      }
     ]
   },
   "include": [
+    "next-env.d.ts",
     "src",
-    "vite.config.ts"
+    ".next/types/**/*.ts",
+    "next.config.ts"
   ],
   "exclude": [
-    "src/server.ts"
+    "node_modules"
   ]
 }

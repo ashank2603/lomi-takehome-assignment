@@ -31,7 +31,7 @@ docker compose exec redis redis-cli FLUSHALL && docker compose restart
 
 After any of these, every version ends up `extracted` or visibly `failed` with a Retry button, usually within 45 seconds. Nothing reviewed is lost.
 
-**Developing without Docker**: `pnpm install`, start Postgres and Redis (e.g. `docker compose up postgres redis`), then `pnpm --filter @lomi/db db:migrate` and `pnpm dev`. The API runs on :3001, the UI on :3000 with a Vite proxy, and the worker alongside.
+**Developing without Docker**: `pnpm install`, start Postgres and Redis (e.g. `docker compose up postgres redis`), then `pnpm --filter @lomi/db db:migrate` and `pnpm dev`. The API runs on :3001, the UI on :3000 (Next.js dev server, proxying `/api`), and the worker alongside.
 
 ```sh
 pnpm turbo build typecheck lint test   # the whole pipeline
@@ -47,7 +47,7 @@ pnpm workspaces with Turborepo. `build`, `typecheck`, `lint` and `test` all go t
 apps/
   api/          Fastify HTTP API. Writes uploads and review decisions; never parses a PDF or calls the LLM.
   worker/       BullMQ consumer + Postgres reconciler. The only process that parses PDFs and calls the LLM.
-  web/          Vite + React review UI, plus a small Node server that serves it and proxies /api.
+  web/          Next.js (App Router) + shadcn/ui (Rhea) review UI; a route handler proxies /api to Fastify.
 packages/
   core/         Pure domain logic, no I/O: text normalization, evidence check, value warnings,
                 carry-over decision, review state and progress, lease timing.
@@ -146,7 +146,7 @@ On the fixtures, the revised invoice adds "(REVISED)" and a new paragraph and ch
 | Parsed text | Stored per version | Validation and highlighting stay tied to the exact text the model saw |
 | PDF storage | Shared Docker volume, path on the version row | Simple for single-host; object storage at scale (below) |
 | Retries | Postgres-owned (BullMQ `attempts: 1`), capped at 3 lost attempts | One retry system, visible to the user |
-| UI framework | Vite + React SPA | No server rendering is needed; one static bundle with a tiny proxy avoids build-time env problems in Docker |
+| UI framework | Next.js App Router with shadcn/ui (Rhea style) | Real URLs per document and version; the `/api` route handler keeps the browser same-origin and reads `API_URL` at request time, so one image runs locally and on EC2. Pages are client components: all data is live review state fetched with TanStack Query. |
 | LLM | Groq `openai/gpt-oss-120b`, strict JSON schema | Fast and cheap; same client works for OpenAI by changing env |
 | Without an API key | Worker logs a warning and uses a deterministic fake extractor | `docker compose up` always works. Real extraction is the LLM; the fake exists for tests. |
 

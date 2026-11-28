@@ -11,3 +11,5 @@ coverage
 **/*.log
 *.tsbuildinfo
 **/*.tsbuildinfo
+.next
+**/.next

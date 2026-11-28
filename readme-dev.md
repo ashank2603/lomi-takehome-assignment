@@ -27,7 +27,7 @@ docker compose up --build
 
 | Service | Host port | Notes |
 |---|---|---|
-| web | 3000 | UI + `/api` proxy |
+| web | 3000 | Next.js UI + `/api` proxy route |
 | api | 3001 | Fastify. Runs migrations and seeds fixtures on boot |
 | postgres | **5433** | `psql postgres://lomi:lomi@localhost:5433/lomi` |
 | redis | **6380** | `redis-cli -p 6380` |
@@ -42,7 +42,7 @@ docker compose up -d postgres redis
 pnpm --filter @lomi/db db:migrate                     # uses DATABASE_URL from .env
 pnpm --filter @lomi/api dev                           # :3001, seeds on boot
 pnpm --filter @lomi/worker dev
-pnpm --filter @lomi/web dev                           # :3000, Vite proxies /api → :3001
+pnpm --filter @lomi/web dev                           # :3000, Next proxies /api → API_URL (default :3001)
 ```
 
 The apps read `process.env`; export the `.env` values in your shell (or use `dotenv`) when running them outside Compose. `SEED_FIXTURES=0` skips the seed.
@@ -53,7 +53,7 @@ All of these run through Turborepo from the root, or per package with `pnpm --fi
 
 | Script | What it does |
 |---|---|
-| `pnpm build` | `tsc` per package; `@lomi/db` runs `prisma generate` first; `@lomi/web` runs `vite build` + compiles its server |
+| `pnpm build` | `tsc` per package; `@lomi/db` runs `prisma generate` first; `@lomi/web` runs `next build` |
 | `pnpm typecheck` | `tsc --noEmit` against built dependencies |
 | `pnpm lint` | ESLint (root `eslint.config.js`) on each package's `src/` |
 | `pnpm test` | Vitest. Packages that need Postgres start an embedded one; no services required |
@@ -112,17 +112,22 @@ zod request schemas and response types. Change a response shape here first, then
 | `src/index.ts` | BullMQ worker, reconcile loop, shutdown |
 
 ### `apps/web`
+Next.js 16 (App Router, Turbopack) with shadcn/ui in the **Rhea** style on Base UI (`components.json`, style `base-rhea`), Tailwind v4, lucide icons. Generated primitives live in `src/components/ui/`; add more with `pnpm dlx shadcn@latest add <name>` from `apps/web`. Base UI composes with a `render` prop where Radix uses `asChild`, e.g. `<DialogTrigger render={<Button />} />`.
+
 | File | Contents |
 |---|---|
-| `src/api.ts` | Typed fetchers, polling helper |
-| `src/DocumentList.tsx` | List, upload form |
-| `src/DocumentDetail.tsx` | Detail page, version picker, attempts drawer |
-| `src/ValueCard.tsx` | One value: quote, approve/correct, previous value |
+| `src/app/layout.tsx`, `src/app/providers.tsx` | Root layout; client providers (TanStack Query, tooltips, toasts) and the sidebar shell |
+| `src/app/page.tsx` | `/`: review queue |
+| `src/app/documents/[id]/page.tsx`, `.../v/[n]/page.tsx` | Current version and read-only history |
+| `src/app/api/[...path]/route.ts` | Same-origin proxy to Fastify; reads `API_URL` per request |
+| `src/AppSidebar.tsx` | Documents grouped by type, status icons, pending counts, upload button |
+| `src/Overview.tsx` | Stats and the documents table |
+| `src/DocumentDetail.tsx` | Detail page, version picker, summary, attempts debug panel |
+| `src/ValueCard.tsx` | One value: quote, approve, correct, previous value |
+| `src/dialogs.tsx` | Upload document, upload new version, correct value, retry confirmation |
 | `src/DocumentText.tsx` | Parsed text with evidence highlights |
-| `src/format.ts` | Labels for gaps and warnings, attention ordering |
-| `src/server.ts` | Production server: static files + `/api` proxy (`API_URL` read at runtime) |
-
-Routing is hash-based (`#/documents/:id`, `#/documents/:id/v/:n`).
+| `src/status.tsx` | Status and attention badges and colors |
+| `src/api.ts`, `src/documents.ts`, `src/format.ts`, `src/route.ts` | Fetchers and polling, shared list query, labels and ordering, URL helpers |
 
 ## Request flow in one paragraph
 
@@ -163,7 +168,7 @@ Worker tests use `FakeLlmClient`, so they never call a real LLM. To try the real
 
 - Timestamps are `TIMESTAMP` without a time zone; a migration pins the database to UTC. Do time comparisons in SQL (`now() - heartbeat_at`), not against JS clocks.
 - `prisma generate` downloads engine binaries; a sandbox without network to `binaries.prisma.sh` can't build `@lomi/db`.
-- `apps/web/dist/` may contain stale files from the earlier `tsc`-only build; `vite build` writes the UI to `dist/public`.
+- Next caches builds in `apps/web/.next/`; delete it if a build behaves oddly.
 
 ## Deploy
 

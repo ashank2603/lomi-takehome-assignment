@@ -1,5 +1,8 @@
+"use client";
+
 import type { ValueView } from "@lomi/contracts";
 import { useEffect, useRef, type ReactNode } from "react";
+import { cn } from "@/lib/utils";
 
 /** The version's parsed text with every verified quote marked; the selected one stands out. */
 export function DocumentText(props: { text: string; values: ValueView[]; selected: string | null; onSelect: (id: string) => void }) {
@@ -7,7 +10,7 @@ export function DocumentText(props: { text: string; values: ValueView[]; selecte
   const container = useRef<HTMLPreElement>(null);
 
   useEffect(() => {
-    container.current?.querySelector("mark.active")?.scrollIntoView({ block: "center", behavior: "smooth" });
+    container.current?.querySelector("mark[data-active=true]")?.scrollIntoView({ block: "center", behavior: "smooth" });
   }, [selected]);
 
   const ranges = values
@@ -20,8 +23,17 @@ export function DocumentText(props: { text: string; values: ValueView[]; selecte
   for (const range of ranges) {
     if (range.start < cursor) continue; // overlapping quotes: keep the first
     if (range.start > cursor) parts.push(text.slice(cursor, range.start));
+    const active = range.id === selected;
     parts.push(
-      <mark key={range.id} className={range.id === selected ? "active" : ""} onClick={() => onSelect(range.id)}>
+      <mark
+        key={range.id}
+        data-active={active}
+        onClick={() => onSelect(range.id)}
+        className={cn(
+          "cursor-pointer rounded px-0.5 text-foreground",
+          active ? "bg-amber-300 ring-2 ring-amber-500 dark:bg-amber-600/60" : "bg-amber-100 dark:bg-amber-900/40",
+        )}
+      >
         {text.slice(range.start, range.end)}
       </mark>,
     );
@@ -30,7 +42,7 @@ export function DocumentText(props: { text: string; values: ValueView[]; selecte
   parts.push(text.slice(cursor));
 
   return (
-    <pre ref={container} className="doc-text">
+    <pre ref={container} className="font-mono text-xs leading-relaxed whitespace-pre-wrap">
       {parts}
     </pre>
   );

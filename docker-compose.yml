@@ -102,7 +102,8 @@ services:
       HOST: 0.0.0.0
     ports:
       - "3000:3000"
-    command: ["node", "apps/web/dist/server.js"]
+    # Next.js production server; /api is proxied to API_URL at request time.
+    command: ["sh", "-c", "cd apps/web && exec node_modules/.bin/next start -p 3000 -H 0.0.0.0"]
     depends_on:
       api:
         condition: service_healthy

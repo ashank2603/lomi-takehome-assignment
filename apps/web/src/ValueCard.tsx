@@ -1,111 +1,128 @@
+"use client";
+
 import type { ValueView } from "@lomi/contracts";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState, type FormEvent } from "react";
-import { api } from "./api.js";
-import { attentionOf, gapText, humanize, reviewText, warningText } from "./format.js";
+import { AlertTriangle, Check, History, Pencil } from "lucide-react";
+import { toast } from "sonner";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { cn } from "@/lib/utils";
+import { api } from "./api";
+import { CorrectValueDialog } from "./dialogs";
+import { attentionOf, gapText, humanize, reviewText, warningText } from "./format";
+import { ATTENTION } from "./status";
 
-const LABEL = {
-  changed: "Changed",
-  gap: "Gap",
-  pending: "Needs review",
-  done: "",
-  carried: "Carried over",
-} as const;
-
-export function ValueCard(props: { value: ValueView; documentId: string; readOnly: boolean; selected: boolean; onSelect: () => void }) {
+export function ValueCard(props: { value: ValueView; readOnly: boolean; selected: boolean; onSelect: () => void }) {
   const { value, readOnly, selected, onSelect } = props;
   const client = useQueryClient();
-  const [correcting, setCorrecting] = useState(false);
-  const review = useMutation({
-    mutationFn: (body: Parameters<typeof api.review>[1]) => api.review(value.id, body),
+  const approve = useMutation({
+    mutationFn: () => api.review(value.id, { decision: "approve" }),
     onSuccess: () => {
-      setCorrecting(false);
       void client.invalidateQueries();
+      toast.success(`${humanize(value.fieldKey)} ${value.value === null ? "confirmed missing" : "approved"}`);
     },
+    onError: (error) => toast.error(error.message),
   });
 
   const attention = attentionOf(value);
+  const style = ATTENTION[attention];
   const latest = value.reviews[value.reviews.length - 1];
-  const stateLabel = attention === "done" ? (value.reviewState === "approved" ? "Approved" : "Corrected") : LABEL[attention];
+  const label = attention === "done" ? (value.reviewState === "approved" ? "Approved" : "Corrected") : style.label;
   const warning = warningText(value.warning);
-
-  const submit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const corrected = String(form.get("value") ?? "").trim();
-    const note = String(form.get("note") ?? "").trim();
-    review.mutate({ decision: "correct", value: corrected, ...(note ? { note } : {}) });
-  };
+  const previousReview = value.previous?.reviews[value.previous.reviews.length - 1];
 
   return (
-    <article className={`card att-${attention} ${selected ? "selected" : ""}`} onClick={onSelect}>
-      <div className="card-head">
-        <span className="field">{humanize(value.fieldKey)}</span>
-        <span className={`badge att-${attention}`}>{stateLabel}</span>
-      </div>
-
-      {value.value === null ? (
-        <div className="gap">
-          <div className="gap-value">No value</div>
-          <div className="gap-reason">{gapText(value.gapReason)}</div>
-          {value.evidence && (
-            <blockquote className="rejected" title="Rejected quote">
-              {value.evidence}
-            </blockquote>
-          )}
+    <Card
+      size="sm"
+      onClick={onSelect}
+      className={cn(
+        "cursor-pointer border-l-4 transition-shadow",
+        style.border,
+        attention === "carried" || attention === "done" ? "opacity-90" : "",
+        selected && "ring-2 ring-primary/60",
+      )}
+    >
+      <CardContent className="grid gap-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs font-medium tracking-wide text-muted-foreground uppercase">{humanize(value.fieldKey)}</span>
+          <Badge className={style.badge}>{label}</Badge>
         </div>
-      ) : (
-        <>
-          <div className="value-row">
-            <span className="value">{value.trustedValue ?? value.value}</span>
-            {value.reviewState !== "pending" && latest?.decision === "correct" && (
-              <span className="muted extracted">extracted: {value.value}</span>
-            )}
+
+        {value.value === null ? (
+          <div className="grid gap-1">
+            <span className="text-base font-semibold text-destructive">No value</span>
+            <span className="text-sm">{gapText(value.gapReason)}</span>
+            {value.evidence && <Quote text={value.evidence} tone="rejected" />}
           </div>
-          {value.evidence && <blockquote>{value.evidence}</blockquote>}
-        </>
-      )}
+        ) : (
+          <div className="grid gap-1.5">
+            <div className="flex flex-wrap items-baseline gap-2">
+              <span className="text-lg font-semibold">{value.trustedValue ?? value.value}</span>
+              {latest?.decision === "correct" && value.reviewState !== "pending" && (
+                <span className="text-xs text-muted-foreground line-through">extracted: {value.value}</span>
+              )}
+            </div>
+            {value.evidence && <Quote text={value.evidence} tone="evidence" />}
+          </div>
+        )}
 
-      {warning && value.reviewState === "pending" && <div className="warning">⚠ {warning}</div>}
-      {latest && latest.decision === "correct" && latest.note && <div className="note">Note: {latest.note}</div>}
-      {value.reviewState === "carried_over" && latest && (
-        <div className="muted small">Kept from v{value.previous?.versionNumber ?? "?"}: the quote is unchanged in this version.</div>
-      )}
+        {warning && value.reviewState === "pending" && (
+          <div className="flex items-center gap-2 rounded-lg bg-amber-500/10 px-2.5 py-1.5 text-sm text-amber-800 dark:text-amber-300">
+            <AlertTriangle className="size-4 shrink-0" /> {warning}
+          </div>
+        )}
+        {latest?.decision === "correct" && latest.note && <p className="text-sm text-muted-foreground">Note: {latest.note}</p>}
+        {attention === "carried" && (
+          <p className="text-xs text-muted-foreground">
+            Kept from v{value.previous?.versionNumber ?? "?"}: the quoted evidence is unchanged in this version.
+          </p>
+        )}
 
-      {value.previous && attention !== "carried" && (
-        <div className="previous">
-          <span className="muted">Previously in v{value.previous.versionNumber}:</span>{" "}
-          <strong>{value.previous.value ?? "no value"}</strong> — {reviewText(value.previous.reviews[value.previous.reviews.length - 1])}
-          {value.previous.evidence && <blockquote className="prev-quote">{value.previous.evidence}</blockquote>}
-        </div>
-      )}
+        {value.previous && attention !== "carried" && (
+          <div className="grid gap-1 rounded-xl bg-muted/60 p-2.5 text-sm">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <History className="size-3.5 text-muted-foreground" />
+              <span className="text-muted-foreground">Previously in v{value.previous.versionNumber}:</span>
+              <strong>{value.previous.trustedValue ?? value.previous.value ?? "no value"}</strong>
+              <span className="text-muted-foreground">· {reviewText(previousReview)}</span>
+            </div>
+            {value.previous.evidence && <Quote text={value.previous.evidence} tone="previous" />}
+          </div>
+        )}
 
-      {!readOnly && (
-        <div className="card-actions" onClick={(event) => event.stopPropagation()}>
-          {correcting ? (
-            <form onSubmit={submit} className="correct-form">
-              <input name="value" defaultValue={value.trustedValue ?? value.value ?? ""} required autoFocus placeholder="Correct value" />
-              <input name="note" placeholder="Note (optional)" />
-              <button className="btn primary small" disabled={review.isPending}>
-                Save correction
-              </button>
-              <button type="button" className="btn ghost small" onClick={() => setCorrecting(false)}>
-                Cancel
-              </button>
-            </form>
-          ) : (
-            <>
-              <button className="btn approve small" disabled={review.isPending} onClick={() => review.mutate({ decision: "approve" })}>
-                {value.value === null ? "Confirm missing" : "Approve"}
-              </button>
-              <button className="btn ghost small" disabled={review.isPending} onClick={() => setCorrecting(true)}>
-                Correct
-              </button>
-            </>
-          )}
-          {review.error && <span className="error-inline">{review.error.message}</span>}
-        </div>
+        {!readOnly && (
+          <div className="flex flex-wrap gap-2 pt-1" onClick={(event) => event.stopPropagation()}>
+            <Button size="sm" disabled={approve.isPending} onClick={() => approve.mutate()}>
+              <Check data-icon="inline-start" /> {value.value === null ? "Confirm missing" : "Approve"}
+            </Button>
+            <CorrectValueDialog
+              value={value}
+              trigger={
+                <Button size="sm" variant="outline">
+                  <Pencil data-icon="inline-start" /> Correct
+                </Button>
+              }
+            />
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+function Quote({ text, tone }: { text: string; tone: "evidence" | "rejected" | "previous" }) {
+  return (
+    <blockquote
+      title={tone === "rejected" ? "Rejected: not found in the document text" : "Source quote"}
+      className={cn(
+        "rounded-lg border-l-4 px-2.5 py-1.5 font-mono text-xs whitespace-pre-wrap",
+        tone === "evidence" && "border-amber-400 bg-amber-50 dark:bg-amber-950/30",
+        tone === "rejected" && "border-destructive bg-destructive/5 line-through",
+        tone === "previous" && "border-border bg-background",
       )}
-    </article>
+    >
+      {text}
+    </blockquote>
   );
 }
