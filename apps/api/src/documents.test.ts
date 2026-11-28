@@ -1,28 +1,90 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
 import type { DocumentDetail, DocumentListResponse, UploadResponse } from "@lomi/contracts";
+import type { PrismaClient } from "@lomi/db";
+import { recordingEnqueuer, type ExtractEnqueuer } from "@lomi/queue";
 import { buildApp } from "./app.js";
-import { MemoryDocumentStore } from "./memory-store.js";
+import { PostgresDocumentStore } from "./postgres-store.js";
+import { startTestDatabase } from "./test-database.js";
 
 const pdf = Buffer.from("%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n");
 
+let prisma: PrismaClient;
+let store: PostgresDocumentStore;
+let pdfDir = "";
+let stopDatabase = async (): Promise<void> => {};
+
+beforeAll(async () => {
+  const database = await startTestDatabase();
+  prisma = database.prisma;
+  stopDatabase = database.stop;
+  pdfDir = await mkdtemp(join(tmpdir(), "lomi-pdfs-"));
+  store = new PostgresDocumentStore(prisma, pdfDir);
+}, 180_000);
+
+afterAll(async () => {
+  await stopDatabase();
+  if (pdfDir.length > 0) await rm(pdfDir, { recursive: true, force: true });
+});
+
+beforeEach(async () => {
+  await prisma.$executeRawUnsafe("TRUNCATE TABLE documents CASCADE");
+  await rm(pdfDir, { recursive: true, force: true });
+  await mkdir(pdfDir, { recursive: true });
+});
+
 describe("document endpoints", () => {
   let app: FastifyInstance | undefined;
-  let store = new MemoryDocumentStore();
-
-  beforeEach(() => {
-    store = new MemoryDocumentStore();
-  });
 
   afterEach(async () => {
     await app?.close();
     app = undefined;
   });
 
-  function useApp(options?: { maxUploadBytes?: number }): FastifyInstance {
+  function useApp(options?: { maxUploadBytes?: number; enqueuer?: ExtractEnqueuer }): FastifyInstance {
     app = buildApp({ store, ...options });
     return app;
   }
+
+  it("enqueues each committed upload and new version by version id", async () => {
+    const enqueuer = recordingEnqueuer();
+    const api = useApp({ enqueuer });
+    const created = await api.inject({
+      method: "POST",
+      url: "/documents",
+      ...form({ fields: { type: "invoice" }, file: { filename: "invoice.pdf", bytes: pdf } }),
+    });
+    const first = created.json<UploadResponse>();
+    const second = await api.inject({
+      method: "POST",
+      url: `/documents/${first.document.id}/versions`,
+      ...form({ file: { filename: "invoice.v2.pdf", bytes: pdf } }),
+    });
+
+    expect(second.statusCode).toBe(201);
+    expect(enqueuer.enqueued).toEqual([first.version.id, second.json<UploadResponse>().version.id]);
+  });
+
+  it("still returns 201 with a queued row when the queue is down", async () => {
+    const enqueuer: ExtractEnqueuer = {
+      enqueue: () => Promise.reject(new Error("redis unavailable")),
+      close: () => Promise.resolve(),
+    };
+    const response = await useApp({ enqueuer }).inject({
+      method: "POST",
+      url: "/documents",
+      ...form({ fields: { type: "invoice" }, file: { filename: "invoice.pdf", bytes: pdf } }),
+    });
+
+    expect(response.statusCode).toBe(201);
+    const stored = await prisma.documentVersion.findUniqueOrThrow({
+      where: { id: response.json<UploadResponse>().version.id },
+    });
+    expect(stored.status).toBe("queued");
+  });
 
   it("stores an upload as queued and does not extract it", async () => {
     const response = await useApp().inject({
@@ -35,7 +97,11 @@ describe("document endpoints", () => {
     const body = response.json<UploadResponse>();
     expect(body.document).toMatchObject({ type: "invoice", title: "Meridian" });
     expect(body.version).toMatchObject({ number: 1, status: "queued" });
-    expect(store.pdfBytes(body.version.id)?.equals(pdf)).toBe(true);
+    expect((await store.pdfBytes(body.version.id))?.equals(pdf)).toBe(true);
+    const storedVersion = await prisma.documentVersion.findUniqueOrThrow({ where: { id: body.version.id } });
+    expect(storedVersion.attemptId).toBeNull();
+    expect(storedVersion.heartbeatAt).toBeNull();
+    expect(storedVersion.attemptCount).toBe(0);
 
     const detail = await app.inject({ method: "GET", url: `/documents/${body.document.id}` });
     expect(detail.statusCode).toBe(200);
@@ -177,7 +243,7 @@ describe("document endpoints", () => {
   it("lists current status and progress, and counts reviews on the current version", async () => {
     const api = useApp();
     const created = await upload(api, "invoice", "Meridian");
-    store.saveExtraction(created.version.id, "Invoice number INV-1\nTotal $5.00", [
+    await store.saveExtraction(created.version.id, "Invoice number INV-1\nTotal $5.00", [
       field("invoice_number", "INV-1", "Invoice number INV-1"),
       field("total_amount", null, null, "not on the page"),
     ]);
@@ -201,7 +267,7 @@ describe("document endpoints", () => {
   it("approves and corrects without replacing the extracted value", async () => {
     const api = useApp();
     const created = await upload(api, "invoice", "Meridian");
-    store.saveExtraction(created.version.id, "Total $5.00", [
+    await store.saveExtraction(created.version.id, "Total $5.00", [
       field("total_amount", "$5.00", "Total $5.00"),
       field("median_household_income", null, null, "not in the document"),
     ]);
@@ -265,7 +331,7 @@ describe("document endpoints", () => {
   it("rejects a review that is empty, too early, or on an older version", async () => {
     const api = useApp();
     const created = await upload(api, "invoice", "Meridian");
-    store.saveExtraction(created.version.id, "Invoice number INV-1", [
+    await store.saveExtraction(created.version.id, "Invoice number INV-1", [
       field("invoice_number", "INV-1", "Invoice number INV-1"),
     ]);
     const detail = (await api.inject({ method: "GET", url: `/documents/${created.document.id}` })).json<DocumentDetail>();
@@ -280,7 +346,7 @@ describe("document endpoints", () => {
     });
     expect(empty.statusCode).toBe(400);
 
-    store.setStatus(created.version.id, "extracting");
+    await store.setStatus(created.version.id, "extracting");
     const early = await api.inject({
       method: "POST",
       url: `/values/${valueId}/review`,
@@ -289,7 +355,7 @@ describe("document endpoints", () => {
     });
     expect(early.statusCode).toBe(409);
 
-    store.setStatus(created.version.id, "extracted");
+    await store.setStatus(created.version.id, "extracted");
     await api.inject({
       method: "POST",
       url: `/documents/${created.document.id}/versions`,
@@ -316,7 +382,7 @@ describe("document endpoints", () => {
   it("shows the previous value beside a changed field and counts a carried-over field", async () => {
     const api = useApp();
     const created = await upload(api, "invoice", "Meridian");
-    store.saveExtraction(created.version.id, "Due date: 2025-10-14\nVendor: Meridian", [
+    await store.saveExtraction(created.version.id, "Due date: 2025-10-14\nVendor: Meridian", [
       field("due_date", "2025-10-14", "Due date: 2025-10-14"),
       field("vendor_name", "Meridian", "Vendor: Meridian"),
     ]);
@@ -340,7 +406,7 @@ describe("document endpoints", () => {
       ...form({ file: { filename: "invoice-v2.pdf", bytes: pdf } }),
     });
     const versionTwo = second.json<UploadResponse>().version.id;
-    store.saveExtraction(versionTwo, "Due date: 2025-11-13\nVendor: Meridian", [
+    await store.saveExtraction(versionTwo, "Due date: 2025-11-13\nVendor: Meridian", [
       {
         ...field("due_date", "2025-11-13", "Due date: 2025-11-13"),
         previousValueId: due.id,
@@ -348,7 +414,6 @@ describe("document endpoints", () => {
       {
         ...field("vendor_name", "Meridian", "Vendor: Meridian"),
         previousValueId: vendor.id,
-        reviewState: "carried_over",
         reviews: [
           {
             decision: "approve",
@@ -396,7 +461,11 @@ describe("document endpoints", () => {
     const tooSoon = await api.inject({ method: "POST", url: `/documents/${created.document.id}/retry` });
     expect(tooSoon.statusCode).toBe(409);
 
-    store.setStatus(created.version.id, "failed", "model timed out");
+    await store.setStatus(created.version.id, "failed", "model timed out");
+    await prisma.documentVersion.update({
+      where: { id: created.version.id },
+      data: { attemptCount: 2, attemptId: "claim-1", heartbeatAt: new Date() },
+    });
     const failed = await api.inject({ method: "GET", url: `/documents/${created.document.id}` });
     expect(failed.json<DocumentDetail>().version).toMatchObject({
       status: "failed",
@@ -412,28 +481,35 @@ describe("document endpoints", () => {
 
     const after = await api.inject({ method: "GET", url: `/documents/${created.document.id}` });
     expect(after.json<DocumentDetail>().version).toMatchObject({ status: "queued", errorMessage: null });
+    const retriedRow = await prisma.documentVersion.findUniqueOrThrow({ where: { id: created.version.id } });
+    expect(retriedRow.attemptCount).toBe(0);
+    expect(retriedRow.attemptId).toBeNull();
+    expect(retriedRow.heartbeatAt).toBeNull();
 
     const missing = await api.inject({ method: "POST", url: "/documents/missing/retry" });
     expect(missing.statusCode).toBe(404);
   });
 });
 
-describe("in-memory extraction save", () => {
-  it("updates a field in place and does not clobber a review", () => {
-    const store = new MemoryDocumentStore();
-    const created = store.createDocument({ type: "invoice", title: "Meridian", bytes: pdf });
-    store.saveExtraction(created.version.id, "Total $5.00", [field("total_amount", "$5.00", "Total $5.00")]);
+describe("extraction save", () => {
+  it("keeps the first value row, including a review and a warning", async () => {
+    const created = await store.createDocument({ type: "invoice", title: "Meridian", bytes: pdf });
+    await store.saveExtraction(created.version.id, "Total $5.00", [
+      { ...field("total_amount", "$5.00", "Total $5.00"), warning: "value_not_in_quote" },
+    ]);
 
-    const before = store.getDocument(created.document.id);
+    const before = await store.getDocument(created.document.id);
     if (before === "missing_document" || before === "missing_version") throw new Error("missing document");
     const valueId = before.values[0]?.id;
     if (!valueId) throw new Error("expected a value");
 
-    const reviewed = store.reviewValue(valueId, { decision: "approve" });
+    const reviewed = await store.reviewValue(valueId, { decision: "approve" });
     if (!reviewed.ok) throw new Error(reviewed.message);
 
-    store.saveExtraction(created.version.id, "Total $9.00", [field("total_amount", "$9.00", "Total $9.00")]);
-    const after = store.getDocument(created.document.id);
+    await store.saveExtraction(created.version.id, "Total $9.00", [
+      { ...field("total_amount", "$9.00", "Total $9.00"), warning: "ignored" },
+    ]);
+    const after = await store.getDocument(created.document.id);
     if (after === "missing_document" || after === "missing_version") throw new Error("missing document");
 
     expect(after.values).toHaveLength(1);
@@ -441,42 +517,57 @@ describe("in-memory extraction save", () => {
       id: valueId,
       value: "$5.00",
       evidence: "Total $5.00",
+      warning: "value_not_in_quote",
       reviewState: "approved",
       reviews: [{ decision: "approve" }],
     });
+    expect(await prisma.extractedValue.count({ where: { versionId: created.version.id } })).toBe(1);
 
-    store.saveExtraction(created.version.id, "Vendor: Meridian", [
+    await store.saveExtraction(created.version.id, "Vendor: Meridian", [
       field("total_amount", "$9.00", "Total $9.00"),
       field("vendor_name", "Meridian", "Vendor: Meridian"),
     ]);
-    const withNewField = store.getDocument(created.document.id);
+    const withNewField = await store.getDocument(created.document.id);
     if (withNewField === "missing_document" || withNewField === "missing_version") {
       throw new Error("missing document");
     }
     expect(withNewField.values.map((value) => value.fieldKey)).toEqual(["total_amount", "vendor_name"]);
     expect(withNewField.values[0]).toMatchObject({ id: valueId, value: "$5.00", reviewState: "approved" });
-    expect(withNewField.values[1]).toMatchObject({ value: "Meridian", reviewState: "pending" });
+    expect(withNewField.values[1]).toMatchObject({ value: "Meridian", reviewState: "pending", warning: null });
   });
 
-  it("replaces an unreviewed value without inserting a second row", () => {
-    const store = new MemoryDocumentStore();
-    const created = store.createDocument({ type: "invoice", title: "Meridian", bytes: pdf });
-    store.saveExtraction(created.version.id, "Total $5.00", [field("total_amount", "$5.00", "Total $5.00")]);
-    const first = store.getDocument(created.document.id);
+  it("does not replace an unreviewed value or insert a second row", async () => {
+    const created = await store.createDocument({ type: "invoice", title: "Meridian", bytes: pdf });
+    await store.saveExtraction(created.version.id, "Total $5.00", [field("total_amount", "$5.00", "Total $5.00")]);
+    const first = await store.getDocument(created.document.id);
     if (first === "missing_document" || first === "missing_version") throw new Error("missing document");
     const valueId = first.values[0]?.id;
 
-    store.saveExtraction(created.version.id, "Total $6.00", [field("total_amount", "$6.00", "Total $6.00")]);
-    const second = store.getDocument(created.document.id);
+    await store.saveExtraction(created.version.id, "Total $6.00", [field("total_amount", "$6.00", "Total $6.00")]);
+    const second = await store.getDocument(created.document.id);
     if (second === "missing_document" || second === "missing_version") throw new Error("missing document");
 
     expect(second.values).toHaveLength(1);
     expect(second.values[0]).toMatchObject({
       id: valueId,
-      value: "$6.00",
-      evidence: "Total $6.00",
+      value: "$5.00",
+      evidence: "Total $5.00",
       reviewState: "pending",
     });
+    expect(await prisma.extractedValue.count({ where: { versionId: created.version.id } })).toBe(1);
+  });
+
+  it("rejects an update of an extracted value", async () => {
+    const created = await store.createDocument({ type: "invoice", title: "Meridian", bytes: pdf });
+    await store.saveExtraction(created.version.id, "Total $5.00", [field("total_amount", "$5.00", "Total $5.00")]);
+    const detail = await store.getDocument(created.document.id);
+    if (detail === "missing_document" || detail === "missing_version") throw new Error("missing document");
+    const valueId = detail.values[0]?.id;
+    if (!valueId) throw new Error("expected a value");
+
+    await expect(
+      prisma.extractedValue.update({ where: { id: valueId }, data: { value: "$9.00" } }),
+    ).rejects.toThrow(/insert-only/);
   });
 });
 

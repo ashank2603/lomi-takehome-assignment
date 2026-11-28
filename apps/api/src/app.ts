@@ -1,9 +1,10 @@
 import multipart from "@fastify/multipart";
 import Fastify, { type FastifyInstance } from "fastify";
+import type { ExtractEnqueuer } from "@lomi/queue";
 import { documentTypesFrom, loadExpectedFields } from "./expected-fields.js";
 import { registerErrorHandler } from "./http-error.js";
-import { MemoryDocumentStore, type DocumentStore } from "./memory-store.js";
 import { registerDocumentRoutes } from "./routes/documents.js";
+import type { DocumentStore } from "./store.js";
 
 export const packageId = "@lomi/api" as const;
 
@@ -14,6 +15,10 @@ export interface BuildAppOptions {
   store?: DocumentStore;
   documentTypes?: ReadonlySet<string>;
   maxUploadBytes?: number;
+  /** Hands committed versions to the queue. Defaults to a no-op; the reconciler covers gaps. */
+  enqueuer?: ExtractEnqueuer;
+  /** Reports whether Postgres and Redis answer. Without it /health only proves the process is up. */
+  checkDependencies?: () => Promise<Record<string, boolean>>;
 }
 
 export function buildApp(options?: BuildAppOptions): FastifyInstance {
@@ -22,7 +27,6 @@ export function buildApp(options?: BuildAppOptions): FastifyInstance {
     logger: options?.logger ?? false,
     bodyLimit: maxUploadBytes + 1024 * 1024,
   });
-  const store = options?.store ?? new MemoryDocumentStore();
   const documentTypes = options?.documentTypes ?? documentTypesFrom(loadExpectedFields());
 
   registerErrorHandler(app);
@@ -41,12 +45,30 @@ export function buildApp(options?: BuildAppOptions): FastifyInstance {
     service: packageId,
   }));
 
-  app.get("/health", async () => ({
-    status: "ok",
-    service: packageId,
-  }));
+  const checkDependencies = options?.checkDependencies;
+  app.get("/health", async (_request, reply) => {
+    const dependencies = checkDependencies ? await checkDependencies() : {};
+    const healthy = Object.values(dependencies).every(Boolean);
+    return reply.status(healthy ? 200 : 503).send({
+      status: healthy ? "ok" : "degraded",
+      service: packageId,
+      dependencies,
+    });
+  });
 
-  registerDocumentRoutes(app, store, documentTypes);
+  if (options?.store) {
+    const enqueuer = options.enqueuer;
+    registerDocumentRoutes(app, options.store, documentTypes, async (versionId) => {
+      if (!enqueuer) return;
+      try {
+        await enqueuer.enqueue(versionId);
+      } catch (error) {
+        // The version row is already committed as queued. The worker's reconciler
+        // re-enqueues queued rows from Postgres, so a Redis outage only delays it.
+        app.log.warn({ err: error, versionId }, "enqueue failed; reconciler will pick it up");
+      }
+    });
+  }
 
   return app;
 }

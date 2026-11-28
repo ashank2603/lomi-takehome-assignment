@@ -11,3 +11,12 @@ catalog:
 
 allowBuilds:
   esbuild: true
+  # Optional native speed-up for BullMQ msgpack; the JS fallback is fine.
+  msgpackr-extract: false
+  prisma: true
+  "@prisma/client": true
+  "@prisma/engines": true
+  "@embedded-postgres/darwin-arm64": true
+  "@embedded-postgres/darwin-x64": true
+  "@embedded-postgres/linux-arm64": true
+  "@embedded-postgres/linux-x64": true

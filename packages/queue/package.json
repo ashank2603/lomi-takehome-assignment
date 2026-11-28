@@ -20,6 +20,10 @@
     "@lomi/config": "workspace:*",
     "eslint": "catalog:",
     "typescript": "catalog:",
-    "vitest": "catalog:"
+    "vitest": "catalog:",
+    "@types/node": "^26.6.11"
+  },
+  "dependencies": {
+    "bullmq": "^5.63.0"
   }
 }

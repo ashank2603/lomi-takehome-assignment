@@ -1,6 +1,7 @@
 node_modules
 dist
 .turbo
+data
 .env
 .env.*
 !.env.example
@@ -10,3 +11,4 @@ coverage
 .next
 .vercel
 *.log
+data

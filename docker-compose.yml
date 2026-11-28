@@ -1,0 +1,110 @@
+# Postgres is the system of record. Redis is only the queue.
+# The API migrates on startup. The worker and the web app share its image.
+
+x-app: &app
+  build:
+    context: .
+    dockerfile: docker/app.Dockerfile
+  image: lomi-app
+  init: true
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: lomi
+      POSTGRES_PASSWORD: lomi
+      POSTGRES_DB: lomi
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lomi -d lomi"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    image: redis:7
+    # No persistence on purpose: Postgres holds every queued version and the
+    # worker's reconciler re-enqueues them, so an empty Redis loses nothing.
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  api:
+    <<: *app
+    environment:
+      DATABASE_URL: postgres://lomi:lomi@postgres:5432/lomi
+      REDIS_URL: redis://redis:6379
+      PDF_STORAGE_DIR: /data/pdfs
+      PORT: "3001"
+      HOST: 0.0.0.0
+      RUN_MIGRATIONS: "1"
+      SEED_FIXTURES: "1"
+    ports:
+      - "3001:3001"
+    volumes:
+      - pdfs:/data/pdfs
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3001/health').then((response) => process.exit(response.ok ? 0 : 1)).catch(() => process.exit(1))",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 40s
+
+  worker:
+    <<: *app
+    environment:
+      DATABASE_URL: postgres://lomi:lomi@postgres:5432/lomi
+      REDIS_URL: redis://redis:6379
+      PDF_STORAGE_DIR: /data/pdfs
+      # Read from the repo-root .env by compose interpolation.
+      LLM_PROVIDER: ${LLM_PROVIDER:-groq}
+      LLM_MODEL: ${LLM_MODEL:-openai/gpt-oss-120b}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    volumes:
+      - pdfs:/data/pdfs
+    command: ["node", "apps/worker/dist/index.js"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+
+  web:
+    <<: *app
+    environment:
+      API_URL: http://api:3001
+      PORT: "3000"
+      HOST: 0.0.0.0
+    ports:
+      - "3000:3000"
+    command: ["node", "apps/web/dist/server.js"]
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  postgres-data:
+  pdfs:

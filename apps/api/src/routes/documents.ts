@@ -2,7 +2,7 @@ import "@fastify/multipart";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { reviewRequestSchema, type UploadResponse } from "@lomi/contracts";
 import { sendError } from "../http-error.js";
-import type { DocumentStore } from "../memory-store.js";
+import type { DocumentStore } from "../store.js";
 
 const MAX_TITLE_LENGTH = 200;
 
@@ -19,6 +19,7 @@ export function registerDocumentRoutes(
   app: FastifyInstance,
   store: DocumentStore,
   documentTypes: ReadonlySet<string>,
+  enqueue: (versionId: string) => Promise<void> = () => Promise.resolve(),
 ): void {
   app.post("/documents", async (request, reply) => {
     const upload = await readUpload(request);
@@ -35,11 +36,12 @@ export function registerDocumentRoutes(
     const pdf = takePdf(upload.file);
     if (!pdf.ok) return sendError(reply, 400, pdf.errorCode, pdf.message);
 
-    const created = store.createDocument({
+    const created = await store.createDocument({
       type,
       title: titleFrom(upload.title, pdf.file.filename),
       bytes: pdf.file.bytes,
     });
+    await enqueue(created.version.id);
     const body: UploadResponse = created;
     return reply.status(201).send(body);
   });
@@ -50,16 +52,17 @@ export function registerDocumentRoutes(
     const pdf = takePdf(upload.file);
     if (!pdf.ok) return sendError(reply, 400, pdf.errorCode, pdf.message);
 
-    const result = store.addVersion(request.params.id, pdf.file.bytes);
+    const result = await store.addVersion(request.params.id, pdf.file.bytes);
     if (!result.ok) return sendError(reply, result.statusCode, result.errorCode, result.message);
+    await enqueue(result.version.id);
     const body: UploadResponse = { document: result.document, version: result.version };
     return reply.status(201).send(body);
   });
 
-  app.get("/documents", async () => ({ documents: store.listDocuments() }));
+  app.get("/documents", async () => ({ documents: await store.listDocuments() }));
 
   app.get<{ Params: { id: string } }>("/documents/:id", async (request, reply) => {
-    const result = store.getDocument(request.params.id);
+    const result = await store.getDocument(request.params.id);
     if (result === "missing_document") return sendError(reply, 404, "not_found", "Document not found");
     if (result === "missing_version") return sendError(reply, 404, "not_found", "Version not found");
     return result;
@@ -72,7 +75,7 @@ export function registerDocumentRoutes(
       if (versionNumber === null) {
         return sendError(reply, 400, "invalid_request", "Version number must be a positive integer");
       }
-      const result = store.getDocument(request.params.id, versionNumber);
+      const result = await store.getDocument(request.params.id, versionNumber);
       if (result === "missing_document") return sendError(reply, 404, "not_found", "Document not found");
       if (result === "missing_version") return sendError(reply, 404, "not_found", "Version not found");
       return result;
@@ -80,14 +83,15 @@ export function registerDocumentRoutes(
   );
 
   app.get<{ Params: { id: string } }>("/documents/:id/progress", async (request, reply) => {
-    const progress = store.getProgress(request.params.id);
+    const progress = await store.getProgress(request.params.id);
     if (!progress) return sendError(reply, 404, "not_found", "Document not found");
     return progress;
   });
 
   app.post<{ Params: { id: string } }>("/documents/:id/retry", async (request, reply) => {
-    const result = store.retry(request.params.id);
+    const result = await store.retry(request.params.id);
     if (!result.ok) return sendError(reply, result.statusCode, result.errorCode, result.message);
+    await enqueue(result.version.id);
     return { documentId: result.documentId, version: result.version };
   });
 
@@ -101,7 +105,7 @@ export function registerDocumentRoutes(
         "Review must approve the value or correct it with a new value",
       );
     }
-    const result = store.reviewValue(request.params.id, parsed.data);
+    const result = await store.reviewValue(request.params.id, parsed.data);
     if (!result.ok) return sendError(reply, result.statusCode, result.errorCode, result.message);
     return { value: result.value };
   });

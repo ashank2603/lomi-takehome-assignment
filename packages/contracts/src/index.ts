@@ -54,6 +54,7 @@ export interface LinkedValueView {
   value: string | null;
   gapReason: string | null;
   evidence: string | null;
+  warning: string | null;
   reviewState: ReviewState;
   trustedValue: string | null;
   reviews: ReviewView[];

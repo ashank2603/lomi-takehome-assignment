@@ -6,6 +6,7 @@
   "type": "module",
   "scripts": {
     "build": "tsc -p tsconfig.json",
+    "start": "node dist/server.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "eslint src",
     "test": "vitest run --passWithNoTests"
@@ -15,6 +16,7 @@
   },
   "devDependencies": {
     "@lomi/config": "workspace:*",
+    "@types/node": "^26.6.11",
     "eslint": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"

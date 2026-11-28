@@ -16,7 +16,20 @@ describe("base endpoints", () => {
     const response = await app.inject({ method: "GET", url: "/health" });
 
     expect(response.statusCode).toBe(200);
-    expect(response.json()).toEqual({ status: "ok", service: packageId });
+    expect(response.json()).toEqual({ status: "ok", service: packageId, dependencies: {} });
+    await app.close();
+  });
+
+  it("GET /health returns 503 when a dependency is down", async () => {
+    const app = buildApp({ checkDependencies: () => Promise.resolve({ postgres: true, redis: false }) });
+    const response = await app.inject({ method: "GET", url: "/health" });
+
+    expect(response.statusCode).toBe(503);
+    expect(response.json()).toEqual({
+      status: "degraded",
+      service: packageId,
+      dependencies: { postgres: true, redis: false },
+    });
     await app.close();
   });
 });

@@ -1,0 +1,130 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum VersionStatus {
+  queued
+  extracting
+  extracted
+  failed
+
+  @@map("version_status")
+}
+
+enum AttemptOutcome {
+  running
+  succeeded
+  failed
+  fenced_out
+  abandoned
+
+  @@map("attempt_outcome")
+}
+
+enum ReviewDecision {
+  approve
+  correct
+
+  @@map("review_decision")
+}
+
+model Document {
+  id        String   @id
+  type      String
+  title     String
+  createdAt DateTime @default(now()) @map("created_at")
+
+  versions DocumentVersion[]
+
+  @@map("documents")
+}
+
+/// Current version is the highest versionNumber. Parsed text stays with the version.
+model DocumentVersion {
+  id            String        @id @default(uuid()) @db.Uuid
+  documentId    String        @map("document_id")
+  versionNumber Int           @map("version_number")
+  status        VersionStatus @default(queued)
+  pdfPath       String        @map("pdf_path")
+  parsedText    String?       @map("parsed_text") @db.Text
+  errorMessage  String?       @map("error_message")
+  attemptCount  Int           @default(0) @map("attempt_count")
+  /// Fencing token of the worker that claimed this version. Null while idle.
+  attemptId     String?       @map("attempt_id")
+  heartbeatAt   DateTime?     @map("heartbeat_at")
+  extractedAt   DateTime?     @map("extracted_at")
+  createdAt     DateTime      @default(now()) @map("created_at")
+
+  document Document            @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  attempts ExtractionAttempt[]
+  values   ExtractedValue[]
+
+  @@unique([documentId, versionNumber])
+  @@index([status, heartbeatAt])
+  @@map("document_versions")
+}
+
+/// One row per claim. The worker writes this; the API does not.
+model ExtractionAttempt {
+  /// Equals the fencing token written to DocumentVersion.attemptId for this claim.
+  id            String         @id @default(uuid()) @db.Uuid
+  versionId     String         @map("version_id") @db.Uuid
+  attemptNumber Int            @default(1) @map("attempt_number")
+  model         String?
+  prompt        String?        @db.Text
+  rawResponse   String?        @map("raw_response") @db.Text
+  outcome       AttemptOutcome
+  errorMessage  String?        @map("error_message")
+  createdAt     DateTime       @default(now()) @map("created_at")
+  finishedAt    DateTime?      @map("finished_at")
+
+  version DocumentVersion @relation(fields: [versionId], references: [id], onDelete: Cascade)
+
+  @@index([versionId])
+  @@map("extraction_attempts")
+}
+
+/// Immutable after insert. Review state is derived from Review, not stored here.
+model ExtractedValue {
+  id              String   @id @default(uuid()) @db.Uuid
+  versionId       String   @map("version_id") @db.Uuid
+  fieldKey        String   @map("field_key")
+  value           String?
+  gapReason       String?  @map("gap_reason")
+  evidence        String?  @db.Text
+  /// Set when the quote is in the parsed text and the value does not appear in that quote.
+  warning         String?
+  previousValueId String?  @map("previous_value_id") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  version       DocumentVersion  @relation(fields: [versionId], references: [id], onDelete: Cascade)
+  previousValue ExtractedValue?  @relation("ValueLineage", fields: [previousValueId], references: [id], onDelete: SetNull)
+  laterValues   ExtractedValue[] @relation("ValueLineage")
+  reviews       Review[]
+
+  @@unique([versionId, fieldKey])
+  @@map("extracted_values")
+}
+
+/// Append-only annotation. The extracted row is never updated.
+model Review {
+  id                  String         @id @default(uuid()) @db.Uuid
+  valueId             String         @map("value_id") @db.Uuid
+  decision            ReviewDecision
+  value               String?
+  note                String?
+  carriedFromReviewId String?        @map("carried_from_review_id") @db.Uuid
+  createdAt           DateTime       @default(now()) @map("created_at")
+
+  extractedValue ExtractedValue @relation(fields: [valueId], references: [id], onDelete: Cascade)
+  carriedFrom    Review?        @relation("ReviewCarry", fields: [carriedFromReviewId], references: [id], onDelete: SetNull)
+  carriedTo      Review[]       @relation("ReviewCarry")
+
+  @@index([valueId, createdAt])
+  @@map("reviews")
+}
