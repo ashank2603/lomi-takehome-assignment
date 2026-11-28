@@ -1,4 +1,21 @@
-:80 {
+# Public HTTPS entry to the API. Certificates are issued automatically for API_DOMAIN.
+{$API_DOMAIN} {
 	encode gzip
-	reverse_proxy web:3000
+
+	# Open for uptime checks; reports only whether Postgres and Redis answer.
+	@health path /health
+	handle @health {
+		reverse_proxy api:3001
+	}
+
+	# Everything else must come from the web app's server-side proxy (Vercel).
+	@fromWeb header X-Lomi-Proxy-Secret {$PROXY_SECRET}
+	handle @fromWeb {
+		request_header -X-Lomi-Proxy-Secret
+		reverse_proxy api:3001
+	}
+
+	handle {
+		respond "Forbidden" 403
+	}
 }

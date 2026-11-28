@@ -1,8 +1,11 @@
-# Production overlay for the EC2 box:
+# Production overlay for the EC2 box (backend only; the web app is on Vercel):
 #   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
-# Caddy is the only public entry point. The app itself requires sign-in (Better
-# Auth, sign-up disabled), so only seeded accounts can upload or review.
-# Postgres, Redis, the API and the web server are reachable only on the compose network.
+#
+# Caddy is the only public entry point. It terminates HTTPS for API_DOMAIN
+# (<ip>.sslip.io by default, so Let's Encrypt works without owning a domain) and
+# forwards to the API only requests that carry PROXY_SECRET, which only Vercel's
+# /api proxy knows. /health stays open for checks. Postgres, Redis and the API
+# are reachable only on the compose network.
 
 services:
   postgres:
@@ -19,22 +22,28 @@ services:
       # Opt in deliberately with DEBUG_PANEL=1 in the box's .env (see readme-dev.md).
       DEBUG_PANEL: ${DEBUG_PANEL:-0}
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?set BETTER_AUTH_SECRET in .env (deploy/push.sh generates one)}
-      BETTER_AUTH_URL: ${BETTER_AUTH_URL:?set BETTER_AUTH_URL to the public URL, e.g. http://<elastic-ip>}
+      # The origin the browser uses: the Vercel URL.
+      BETTER_AUTH_URL: ${BETTER_AUTH_URL:?set BETTER_AUTH_URL to the Vercel URL, e.g. https://lomi-review.vercel.app}
+      TRUSTED_ORIGINS: ${TRUSTED_ORIGINS:-}
   worker:
     restart: unless-stopped
+  # The web app runs on Vercel in production.
   web:
-    ports: !reset []
-    restart: unless-stopped
+    profiles: ["web-on-ec2"]
   caddy:
     image: caddy:2
     restart: unless-stopped
     ports:
       - "80:80"
+      - "443:443"
+    environment:
+      API_DOMAIN: ${API_DOMAIN:?set API_DOMAIN, e.g. 3-28-10-5.sslip.io (deploy/push.sh does this)}
+      PROXY_SECRET: ${PROXY_SECRET:?set PROXY_SECRET (deploy/push.sh generates one)}
     volumes:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
     depends_on:
-      - web
+      - api
 
 volumes:
   caddy-data:

@@ -1,4 +1,4 @@
-# One small EC2 instance running the same docker compose stack as local.
+# One small EC2 instance running the backend compose stack (the web app is on Vercel).
 #   cd infra/terraform && terraform init && terraform apply -var ssh_cidr=$(curl -s ifconfig.me)/32
 terraform {
   required_version = ">= 1.6"
@@ -50,14 +50,14 @@ resource "aws_security_group" "app" {
   description = "Lomi review app: HTTP public, SSH restricted"
 
   ingress {
-    description = "HTTP (Caddy, basic auth)"
+    description = "HTTP (Caddy: ACME challenge and redirect to HTTPS)"
     from_port   = 80
     to_port     = 80
     protocol    = "tcp"
     cidr_blocks = ["0.0.0.0/0"]
   }
   ingress {
-    description = "HTTPS (reserved for a domain + automatic TLS)"
+    description = "HTTPS (Caddy: API for the Vercel web app)"
     from_port   = 443
     to_port     = 443
     protocol    = "tcp"
@@ -111,6 +111,12 @@ output "public_ip" {
   value = aws_eip.app.public_ip
 }
 
-output "url" {
-  value = "http://${aws_eip.app.public_ip}"
+# HTTPS hostname for the API without owning a domain: sslip.io resolves
+# a-b-c-d.sslip.io to a.b.c.d, and Caddy gets a Let's Encrypt certificate for it.
+output "api_domain" {
+  value = "${replace(aws_eip.app.public_ip, ".", "-")}.sslip.io"
+}
+
+output "api_url" {
+  value = "https://${replace(aws_eip.app.public_ip, ".", "-")}.sslip.io"
 }

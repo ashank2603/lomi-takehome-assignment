@@ -49,6 +49,7 @@ apps/
   api/          Fastify HTTP API. Writes uploads and review decisions; never parses a PDF or calls the LLM.
   worker/       BullMQ consumer + Postgres reconciler. The only process that parses PDFs and calls the LLM.
   web/          Next.js (App Router) + shadcn/ui (Rhea) review UI; a route handler proxies /api to Fastify.
+                Deployed on Vercel; everything else runs on EC2.
 packages/
   core/         Pure domain logic, no I/O: text normalization, evidence check, value warnings,
                 carry-over decision, review state and progress, lease timing.
@@ -187,11 +188,28 @@ Better Auth (email + password) runs **inside the Fastify API**, because the API 
 - Watch queue depth, extraction latency, gap rate, warning rate and carry-over rate. A falling carry-over rate on revised documents is an early sign the prompt or model changed behavior.
 - Managed Postgres and Redis; the API and worker as separate services.
 
-## Deploy (EC2)
+## Deploy: web on Vercel, backend on EC2
 
-```sh
-cd infra/terraform && terraform init && terraform apply -var ssh_cidr=$(curl -s ifconfig.me)/32
-cd ../.. && deploy/push.sh <public_ip>      # needs GROQ_API_KEY in .env; sets BETTER_AUTH_URL/SECRET on the box
+```
+Browser ──HTTPS──▶ Vercel (Next.js) ──/api proxy, HTTPS + proxy secret──▶ EC2: Caddy ──▶ API ──▶ Postgres
+                                                                                     └──▶ Redis ◀── worker ──▶ Groq
 ```
 
-One t3.small (Ubuntu 24.04, Elastic IP). Only port 80 is open to the world, where Caddy proxies to the web app; the app requires sign-in. SSH is limited to your IP; Postgres and Redis are not published. `docker-compose.prod.yml` layers this over the same compose file used locally.
+- **Vercel** hosts `apps/web`. The browser only ever talks to the Vercel origin; the `/api/*` route handler forwards to the API server-side, with cookies, so sessions live on the Vercel domain.
+- **EC2** (one t3.small, Ubuntu 24.04, Elastic IP) runs the API, worker, Postgres and Redis with the same compose file as local, plus `docker-compose.prod.yml`. Caddy is the only public entry point:
+  - it serves HTTPS for `<ip>.sslip.io` with an automatic Let's Encrypt certificate, so no domain is needed;
+  - it forwards to the API only requests carrying `PROXY_SECRET`, which only Vercel's proxy knows; everything else gets 403, apart from `/health`.
+  - Postgres and Redis are not published. SSH is limited to your IP.
+- Better Auth's `BETTER_AUTH_URL` is the **Vercel** URL, because that's the origin the browser sends.
+
+```sh
+# 1. Backend
+cd infra/terraform && terraform init && terraform apply -var ssh_cidr=$(curl -s ifconfig.me)/32
+cd ../.. && deploy/push.sh <public_ip> https://<your-app>.vercel.app   # needs GROQ_API_KEY in .env
+# push.sh prints API_URL and PROXY_SECRET for step 2
+
+# 2. Web (Vercel project, Root Directory: apps/web — see readme-dev.md)
+#    env: API_URL, PROXY_SECRET, ENABLE_EXPERIMENTAL_COREPACK=1 → deploy
+```
+
+The Vercel URL has to be known before the backend deploy, because auth checks the browser's origin against it. Create the Vercel project first (its URL is fixed when you create it), then deploy the backend, then set the env vars and redeploy the web app. Vercel limits a function's request body to 4.5 MB, so uploads through the deployed app are capped there (the fixtures are a few KB).

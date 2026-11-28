@@ -2,8 +2,9 @@ import type { NextRequest } from "next/server";
 
 /**
  * Same-origin proxy to the Fastify API (including Better Auth at /api/auth/*).
- * API_URL is read per request, so one image works locally and on EC2. Cookies
- * pass through in both directions so the session lives on this origin.
+ * API_URL is read per request: http://api:3001 in compose, the EC2 HTTPS URL on
+ * Vercel. Cookies pass through in both directions so the session lives on this
+ * (the web app's) origin.
  */
 export const dynamic = "force-dynamic";
 
@@ -21,6 +22,10 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
   }
   const forwardedFor = request.headers.get("x-forwarded-for");
   if (forwardedFor) headers.set("x-forwarded-for", forwardedFor);
+  // On Vercel the API is on EC2 behind Caddy, which only accepts requests that
+  // carry this secret. Never sent to the browser.
+  const proxySecret = process.env.PROXY_SECRET;
+  if (proxySecret) headers.set("x-lomi-proxy-secret", proxySecret);
 
   try {
     const upstream = await fetch(target, {

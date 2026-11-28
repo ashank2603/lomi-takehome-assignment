@@ -212,4 +212,28 @@ from extraction_attempts where version_id = '<version uuid>' order by attempt_nu
 
 ## Deploy
 
-See "Deploy (EC2)" in the README. In short: `terraform apply` in `infra/terraform`, then `deploy/push.sh <ip>`. Production adds Caddy with basic auth (`docker-compose.prod.yml`, `deploy/Caddyfile`) and publishes only port 80.
+Production is split: **Vercel** runs `apps/web`, **EC2** runs the API, worker, Postgres, Redis and Caddy. See "Deploy" in the README for the picture and the reasoning.
+
+### Order matters
+
+Better Auth checks the browser's `Origin` against `BETTER_AUTH_URL` (the Vercel URL), so the backend needs to know the Vercel URL, and Vercel needs the backend's URL and secret:
+
+1. **Create the Vercel project** (Add New → Project → import the repo):
+   - Root Directory: `apps/web`; Framework: Next.js. `apps/web/vercel.json` runs install and build from the repo root (`pnpm turbo build --filter=@lomi/web`), so `@lomi/contracts` is built first.
+   - Env var `ENABLE_EXPERIMENTAL_COREPACK=1`, so Vercel uses the pnpm version pinned in `packageManager`.
+   - The first deploy works, but sign-in will fail until step 3. Note the production URL, e.g. `https://lomi-review.vercel.app`.
+2. **Deploy the backend:** `terraform apply` (see README), then `deploy/push.sh <ip> https://lomi-review.vercel.app`. It:
+   - generates `BETTER_AUTH_SECRET` and `PROXY_SECRET` once and keeps them on the box (`~/app/.env.secret`), so redeploys don't log anyone out;
+   - sets `BETTER_AUTH_URL` to the Vercel URL and `API_DOMAIN` to `<ip-with-dashes>.sslip.io`;
+   - starts the backend without the `web` service (the prod overlay puts it behind a profile);
+   - prints `API_URL` and `PROXY_SECRET`.
+3. **Set Vercel env vars** (Production): `API_URL=https://<ip-with-dashes>.sslip.io`, `PROXY_SECRET=<printed>`. Redeploy the web app.
+4. Check `https://<ip-with-dashes>.sslip.io/health` (open), the same host's `/documents` (403 without the secret), and sign in on the Vercel URL.
+
+### Notes
+
+- **Preview deployments** have their own URLs. To sign in on one, add it to `TRUSTED_ORIGINS` (comma-separated) in your `.env` and redeploy the backend.
+- **The first HTTPS request** after a fresh box can take a few seconds while Caddy obtains the certificate. Ports 80 and 443 must be open (Terraform does this).
+- **Rotating `PROXY_SECRET`**: delete its line from `~/app/.env.secret`, rerun `push.sh`, update Vercel.
+- **Upload size**: Vercel caps a function's request body at 4.5 MB; the API allows 10 MB. Raise it by uploading straight to S3 with presigned URLs (README, "At 10,000 documents").
+- **Run the web app on EC2 instead** (no Vercel): `docker compose -f docker-compose.yml -f docker-compose.prod.yml --profile web-on-ec2 up -d`, then point Caddy at `web:3000` for a second hostname.
